@@ -3,6 +3,7 @@ name = "uhura"
 version = "0.1.0"
 description = "视频字幕生成工具：语音识别 → 机器翻译 → 双语字幕"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.13"
 dependencies = [
     "mlx-whisper>=0.4.3",

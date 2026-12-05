@@ -213,3 +213,7 @@ class MyTranslator:
 ```bash
 uv run flake8 .
 ```
+
+## 许可证
+
+[MIT](LICENSE)
