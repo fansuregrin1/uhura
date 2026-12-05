@@ -32,7 +32,6 @@ from uhura.core.registry import (
 )
 from uhura.pipeline import VIDEO_EXT
 from uhura.web.jobs import JobManager, job_dict
-from uhura.web.store import migrate_legacy
 
 STATIC_DIR = Path(__file__).parent / "static"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -108,7 +107,6 @@ def create_app(
         FastAPI 实例。
     """
     app = FastAPI(title="uhura", version="0.1.0")
-    migrate_legacy(JOB_DB_PATH)
     manager = JobManager(db_path=JOB_DB_PATH)
     manager.start()
 

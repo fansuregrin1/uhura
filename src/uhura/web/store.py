@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Web UI 的 SQLite 存储层。
+"""任务记录的 SQLite 存储层（CLI 与 Web UI 共用）。
 
 三张表：
 
@@ -8,7 +8,7 @@
     episodes  任务下每一集的状态与进度
     segments  ASR 实时输出的每一条字幕（用于回放）
 
-只存基本类型，不涉及 ORM。写入由 worker 线程串行调用，
+只存基本类型，不涉及 ORM。写入由执行任务的进程/线程串行调用，
 读取接口各自使用短连接。
 """
 from __future__ import annotations
@@ -69,28 +69,6 @@ def _alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
-
-
-def migrate_legacy(path: Path) -> None:
-    """把旧版数据库文件名迁移到新名字。
-
-    早期 Web UI 用的是 ``.uhura-web.db``，后来与 CLI 共用，
-    改名为 ``.uhura.db``。旧文件存在而新文件不存在时直接改名。
-
-    Args:
-        path: 新数据库路径。
-    """
-    old = path.with_name(".uhura-web.db")
-    if path.exists() or not old.exists():
-        return
-    try:
-        old.rename(path)
-        for suffix in ("-wal", "-shm"):
-            src = old.with_name(old.name + suffix)
-            if src.exists():
-                src.rename(path.with_name(path.name + suffix))
-    except OSError:
-        pass
 
 
 class JobStore:

@@ -436,7 +436,6 @@ def open_store(enabled: bool = True):
     import uhura.web.store as store_mod
 
     try:
-        store_mod.migrate_legacy(default_db_path())
         store = store_mod.JobStore(default_db_path())
         store.mark_interrupted()
         return store

@@ -138,30 +138,6 @@ class TestStorePid:
         assert d["episodes"][0]["segments"] == 2
 
 
-class TestLegacyMigration:
-    """旧数据库文件名自动迁移。"""
-
-    def test_rename(self, tmp_path):
-        from uhura.web.store import migrate_legacy
-
-        new = tmp_path / ".uhura.db"
-        old = tmp_path / ".uhura-web.db"
-        old.write_text("x")
-        migrate_legacy(new)
-        assert new.exists() and not old.exists()
-
-    def test_keeps_existing_new(self, tmp_path):
-        from uhura.web.store import migrate_legacy
-
-        new = tmp_path / ".uhura.db"
-        old = tmp_path / ".uhura-web.db"
-        new.write_text("new")
-        old.write_text("old")
-        migrate_legacy(new)
-        assert new.read_text() == "new"
-        assert old.exists()
-
-
 class TestCLIParser:
     """命令行子命令解析。"""
 
