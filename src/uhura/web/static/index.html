@@ -89,8 +89,10 @@
 
             <label class="field">
               <span>源语言</span>
-              <input id="opt-language" type="text" list="dl-languages"
-                     placeholder="如 en">
+              <span class="select-wrap">
+                <input id="opt-language" type="text" list="dl-languages"
+                       placeholder="如 en" autocomplete="off">
+              </span>
               <datalist id="dl-languages"></datalist>
             </label>
             <label class="field">
@@ -115,8 +117,10 @@
 
             <label class="field">
               <span>目标语言</span>
-              <input id="opt-target" type="text" list="dl-targets"
-                     placeholder="如 zh-Hans">
+              <span class="select-wrap">
+                <input id="opt-target" type="text" list="dl-targets"
+                       placeholder="如 zh-Hans" autocomplete="off">
+              </span>
               <datalist id="dl-targets"></datalist>
             </label>
             <label class="field">
