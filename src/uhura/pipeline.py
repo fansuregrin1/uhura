@@ -433,7 +433,7 @@ def open_store(enabled: bool = True):
     """
     if not enabled:
         return None
-    import uhura.web.store as store_mod
+    import uhura.core.store as store_mod
 
     try:
         store = store_mod.JobStore(default_db_path())

@@ -224,14 +224,15 @@ phaser = "相位枪"
 
 ```
 src/uhura/
-├── core/                   纯数据 + 协议
+├── core/                   与界面无关的公共层
 │   ├── types.py            Segment / Cue / Transcript
 │   ├── subtitle.py         SRT 读写
-│   └── registry.py         插件注册表
+│   ├── registry.py         插件注册表
+│   ├── task.py             任务模型与执行（CLI/Web 共用）
+│   └── store.py            SQLite 任务库（CLI/Web 共用）
 ├── asr/                    ASR 后端（可插拔）
 ├── translator/             翻译后端（可插拔）
 ├── renderer/               渲染器
-├── core/task.py            任务模型与执行（CLI/Web 共用）
 ├── postprocess.py          转写后处理（幻觉过滤、切句）
 ├── validate.py             译文校验（术语、漏译）
 ├── glossary.py             术语表加载
@@ -243,7 +244,6 @@ src/uhura/
 │   ├── __init__.py         uhura-web 入口
 │   ├── app.py              FastAPI 路由 + SSE
 │   ├── jobs.py             任务管理器（线程/SSE）
-│   ├── store.py            SQLite 存储（任务/进度/字幕）
 │   └── static/             前端（HTML/CSS/JS）
 └── pipeline.py             编排
 ```

@@ -3,7 +3,7 @@
 """任务模型与执行器。
 
 CLI 与 Web UI 共用：把一批视频当作一个「任务」处理，并通过
-:class:`uhura.web.store.JobStore` 记录进度与实时字幕。
+:class:`uhura.core.store.JobStore` 记录进度与实时字幕。
 
 本模块不依赖 FastAPI，只用标准库与流水线本身。
 """
@@ -19,7 +19,7 @@ from typing import Callable
 
 from uhura import config
 from uhura.pipeline import collect_videos, process_one, video_stem
-from uhura.web.store import JobStore
+from uhura.core.store import JobStore
 
 # 字幕落盘节流：超过这么多条就写一次库
 SEGMENT_FLUSH_COUNT = 50

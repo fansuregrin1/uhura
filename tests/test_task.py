@@ -89,7 +89,7 @@ class TestStorePid:
     """进程存活判断，避免误标其他进程的任务。"""
 
     def _store(self, tmp_path):
-        from uhura.web.store import JobStore
+        from uhura.core.store import JobStore
 
         return JobStore(tmp_path / "t.db")
 

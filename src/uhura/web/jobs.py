@@ -27,7 +27,7 @@ from uhura.core.task import (  # noqa: F401  对外保持原有导入路径
     job_from_dict as _job_from_dict,
     make_job,
 )
-from uhura.web.store import JobStore
+from uhura.core.store import JobStore
 
 
 @dataclass
