@@ -12,6 +12,22 @@ const state = {
   browseMode: "dir",      // dir = 选目录；file = 选单个视频文件
   pickedFiles: [],        // 文件模式下选中的文件
   dirVideos: [],          // 当前目录里的视频（用于多选）
+  options: null,          // /api/options 返回的候选项与默认值
+};
+
+// 选项字段：id → 选项键
+const OPTION_FIELDS = {
+  "opt-asr-backend": "asr_backend",
+  "opt-asr-model": "asr_model",
+  "opt-language": "language",
+  "opt-glossary": "glossary",
+  "opt-translator-backend": "translator_backend",
+  "opt-translator-model": "translator_model",
+  "opt-target": "target",
+  "opt-batch-size": "batch_size",
+  "opt-srt": "render_srt",
+  "opt-ass": "render_ass",
+  "opt-force": "force",
 };
 
 // ---------- 工具 ----------
@@ -114,6 +130,26 @@ function renderJobDetail() {
     .join(" · ");
   $("#job-meta").textContent =
     `${job.directory} → ${job.out_dir} · ${parts}`;
+
+  // 本任务实际使用的选项
+  const opt = job.options || {};
+  const bits = [];
+  if (opt.asr_backend) bits.push(`ASR ${opt.asr_backend}`);
+  if (opt.asr_model) bits.push(`模型 ${opt.asr_model}`);
+  if (opt.language) bits.push(`语言 ${opt.language}`);
+  if (opt.translator_backend) bits.push(`翻译 ${opt.translator_backend}`);
+  if (opt.translator_model) bits.push(`翻译模型 ${opt.translator_model}`);
+  if (opt.target) bits.push(`目标 ${opt.target}`);
+  if (opt.glossary !== undefined) {
+    bits.push(`术语表 ${opt.glossary || "不使用"}`);
+  }
+  if (opt.batch_size) bits.push(`批量 ${opt.batch_size}`);
+  if (opt.render_srt === false) bits.push("不出 SRT");
+  if (opt.render_ass === false) bits.push("不出 ASS");
+  if (opt.force) bits.push("强制重做");
+  $("#job-options").textContent = bits.length
+    ? `选项：${bits.join(" · ")}`
+    : "选项：沿用配置文件";
 
   const cancelBtn = $("#cancel-btn");
   cancelBtn.classList.toggle(
@@ -307,9 +343,19 @@ async function submitJob() {
   label.textContent = "提交中…";
   try {
     // 选了具体文件时只处理这些；否则整个目录一起处理
-    const payload = { directory: dir, out_dir: out };
+    const payload = {
+      directory: dir,
+      out_dir: out,
+      options: collectOptions(),
+    };
     if (files.length > 0 && files[0].startsWith(dir)) {
       payload.files = files;
+    }
+    if (payload.options.force &&
+        !confirm("强制重做会覆盖已生成的字幕，确定继续？")) {
+      btn.disabled = false;
+      label.textContent = "开始处理";
+      return;
     }
     const job = await api("/api/jobs", {
       method: "POST",
@@ -339,6 +385,123 @@ async function cancelJob() {
     await api(`/api/jobs/${jobId}/cancel`, { method: "POST" });
   } catch (err) {
     alert(`取消失败：${err.message}`);
+  }
+}
+
+// ---------- 高级选项 ----------
+
+/** 给 select 填选项；保留一个空值表示“沿用配置文件”。 */
+function fillSelect(sel, values, emptyLabel, current) {
+  sel.innerHTML = "";
+  const empty = document.createElement("option");
+  empty.value = "";
+  empty.textContent = emptyLabel;
+  sel.appendChild(empty);
+  for (const v of values) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = v;
+    sel.appendChild(o);
+  }
+  sel.value = current || "";
+}
+
+function fillDatalist(id, values) {
+  const dl = $(`#${id}`);
+  dl.innerHTML = "";
+  for (const v of values) {
+    const o = document.createElement("option");
+    o.value = v;
+    dl.appendChild(o);
+  }
+}
+
+/** 用配置文件里的默认值填充高级选项表单。 */
+function fillOptionsForm(opts) {
+  const d = opts.defaults;
+  fillSelect($("#opt-asr-backend"), opts.asr_backends,
+    "沿用配置", d.asr_backend);
+  fillSelect($("#opt-translator-backend"), opts.translator_backends,
+    "沿用配置", d.translator_backend);
+  const gl = ["", ...opts.glossaries];
+  $("#opt-glossary").innerHTML = "";
+  for (const g of gl) {
+    const o = document.createElement("option");
+    o.value = g;
+    o.textContent = g === "" ? (d.glossary ? "不使用术语表" : "沿用配置")
+                              : g;
+    $("#opt-glossary").appendChild(o);
+  }
+  $("#opt-glossary").value = d.glossary || "";
+
+  $("#opt-asr-model").value = d.asr_model || "";
+  $("#opt-language").value = d.language || "";
+  $("#opt-translator-model").value = d.translator_model || "";
+  $("#opt-target").value = d.target || "";
+  $("#opt-batch-size").value = d.batch_size ?? "";
+  $("#opt-srt").checked = !!d.render_srt;
+  $("#opt-ass").checked = !!d.render_ass;
+  $("#opt-force").checked = false;
+
+  fillDatalist("dl-asr-models", opts.asr_models);
+  fillDatalist("dl-languages", opts.languages);
+  fillDatalist("dl-translator-models", opts.translator_models);
+  fillDatalist("dl-targets", opts.targets);
+  updateOptionSummary();
+}
+
+/** 读取表单，只返回与默认值不同的项。 */
+function collectOptions() {
+  if (!state.options) return {};
+  const d = state.options.defaults;
+  const out = {};
+  const read = (id) => {
+    const el = $(`#${id}`);
+    return el.type === "checkbox" ? el.checked : el.value.trim();
+  };
+  for (const [id, key] of Object.entries(OPTION_FIELDS)) {
+    const v = read(id);
+    if (key === "batch_size") {
+      const n = v === "" ? null : Number(v);
+      if (n !== null && n !== d.batch_size) out.batch_size = n;
+    } else if (key === "render_srt" || key === "render_ass") {
+      if (v !== d[key]) out[key] = v;
+    } else if (key === "force") {
+      if (v) out.force = true;
+    } else if (v !== "" && v !== (d[key] || "")) {
+      out[key] = v;
+    }
+  }
+  return out;
+}
+
+/** 收起时显示一行当前配置概要。 */
+function updateOptionSummary() {
+  if (!state.options) return;
+  const d = state.options.defaults;
+  const v = (id, fallback) => {
+    const el = $(`#${id}`);
+    return el.value.trim() || fallback;
+  };
+  const parts = [
+    `ASR ${v("opt-asr-model", d.asr_model)} / ${v("opt-language", d.language)}`,
+    `翻译 ${v("opt-translator-model", d.translator_model)} → ` +
+      `${v("opt-target", d.target)}`,
+  ];
+  const g = $("#opt-glossary").value;
+  parts.push(`术语表 ${g || "不使用"}`);
+  if (!$("#opt-ass").checked) parts.push("不出 ASS");
+  if (!$("#opt-srt").checked) parts.push("不出 SRT");
+  if ($("#opt-force").checked) parts.push("强制重做");
+  $("#adv-summary").textContent = parts.join(" · ");
+}
+
+async function loadOptions() {
+  try {
+    state.options = await api("/api/options");
+    fillOptionsForm(state.options);
+  } catch (err) {
+    $("#adv-summary").textContent = `选项加载失败：${err.message}`;
   }
 }
 
@@ -625,6 +788,16 @@ function init() {
   };
 
   setupDialogDrag();
+
+  // 高级选项：任何改动都刷新概要
+  $("#advanced").addEventListener("input", updateOptionSummary);
+  $("#advanced").addEventListener("change", updateOptionSummary);
+  $("#adv-reset").onclick = () => {
+    if (!state.options) return;
+    fillOptionsForm(state.options);
+  };
+
+  loadOptions();
 
   // 初始加载任务列表
   api("/api/jobs").then((jobs) => {

@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from pathlib import Path
@@ -25,7 +26,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     status        TEXT NOT NULL,
     created_at    REAL NOT NULL,
     cancelled     INTEGER NOT NULL DEFAULT 0,
-    error         TEXT NOT NULL DEFAULT ''
+    error         TEXT NOT NULL DEFAULT '',
+    options       TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS episodes (
@@ -73,7 +75,21 @@ class JobStore:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
+        self._migrate()
         self._db.commit()
+
+    def _migrate(self) -> None:
+        """给旧库补上后来新增的列。"""
+        assert self._db is not None
+        cols = {
+            r["name"]
+            for r in self._db.execute("PRAGMA table_info(jobs)")
+        }
+        if "options" not in cols:
+            self._db.execute(
+                "ALTER TABLE jobs ADD COLUMN options TEXT NOT NULL "
+                "DEFAULT '{}'"
+            )
 
     @property
     def db(self) -> sqlite3.Connection:
@@ -127,14 +143,15 @@ class JobStore:
                 """
                 INSERT INTO jobs
                     (id, directory, out_dir, status, created_at,
-                     cancelled, error)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                     cancelled, error, options)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     directory=excluded.directory,
                     out_dir=excluded.out_dir,
                     status=excluded.status,
                     cancelled=excluded.cancelled,
-                    error=excluded.error
+                    error=excluded.error,
+                    options=excluded.options
                 """,
                 (
                     job["id"],
@@ -144,6 +161,9 @@ class JobStore:
                     job.get("created_at", time.time()),
                     1 if job.get("cancelled") else 0,
                     job.get("error", ""),
+                    json.dumps(
+                        job.get("options") or {}, ensure_ascii=False
+                    ),
                 ),
             )
             db.executemany(
@@ -253,6 +273,10 @@ class JobStore:
 
 
 def _job_from_row(r: sqlite3.Row) -> dict:
+    try:
+        options = json.loads(r["options"] or "{}")
+    except (json.JSONDecodeError, IndexError):
+        options = {}
     return {
         "id": r["id"],
         "directory": r["directory"],
@@ -261,6 +285,7 @@ def _job_from_row(r: sqlite3.Row) -> dict:
         "created_at": r["created_at"],
         "cancelled": bool(r["cancelled"]),
         "error": r["error"],
+        "options": options if isinstance(options, dict) else {},
         "episodes": [],
     }
 

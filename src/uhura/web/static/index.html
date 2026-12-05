@@ -61,6 +61,76 @@
             <button id="browse-out-btn" class="btn">浏览</button>
           </div>
         </div>
+        <!-- 高级选项：默认收起 -->
+        <details id="advanced" class="advanced">
+          <summary>
+            <span class="chevron" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="2" stroke-linecap="round"
+                   stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+            </span>
+            高级选项
+            <span id="adv-summary" class="adv-summary"></span>
+          </summary>
+
+          <div class="adv-grid">
+            <label class="field">
+              <span>ASR 后端</span>
+              <select id="opt-asr-backend"></select>
+            </label>
+            <label class="field">
+              <span>ASR 模型</span>
+              <input id="opt-asr-model" type="text" list="dl-asr-models"
+                     placeholder="留空沿用配置">
+              <datalist id="dl-asr-models"></datalist>
+            </label>
+
+            <label class="field">
+              <span>源语言</span>
+              <input id="opt-language" type="text" list="dl-languages"
+                     placeholder="如 en">
+              <datalist id="dl-languages"></datalist>
+            </label>
+            <label class="field">
+              <span>术语表</span>
+              <select id="opt-glossary"></select>
+            </label>
+
+            <label class="field">
+              <span>翻译后端</span>
+              <select id="opt-translator-backend"></select>
+            </label>
+            <label class="field">
+              <span>翻译模型</span>
+              <input id="opt-translator-model" type="text"
+                     list="dl-translator-models" placeholder="留空沿用配置">
+              <datalist id="dl-translator-models"></datalist>
+            </label>
+
+            <label class="field">
+              <span>目标语言</span>
+              <input id="opt-target" type="text" list="dl-targets"
+                     placeholder="如 zh-Hans">
+              <datalist id="dl-targets"></datalist>
+            </label>
+            <label class="field">
+              <span>每批翻译条数</span>
+              <input id="opt-batch-size" type="number" min="1" max="100"
+                     placeholder="留空沿用配置">
+            </label>
+          </div>
+
+          <div class="adv-toggles">
+            <label class="check"><input id="opt-srt" type="checkbox">
+              生成双语 SRT</label>
+            <label class="check"><input id="opt-ass" type="checkbox">
+              生成 ASS</label>
+            <label class="check danger"><input id="opt-force"
+              type="checkbox"> 强制重做（覆盖已有产物）</label>
+            <button id="adv-reset" class="btn small">恢复配置默认</button>
+          </div>
+        </details>
+
         <div class="form-row actions">
           <button id="submit-btn" class="btn primary">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -80,6 +150,7 @@
           <button id="cancel-btn" class="btn danger small">取消任务</button>
         </div>
         <div class="job-meta" id="job-meta"></div>
+        <div id="job-options" class="job-options"></div>
         <ul id="episode-list" class="episode-list"></ul>
       </div>
 

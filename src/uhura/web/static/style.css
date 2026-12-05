@@ -331,6 +331,155 @@ input[type="text"]:focus {
   margin-bottom: 0;
 }
 
+/* ---------- 高级选项 ---------- */
+
+.advanced {
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+.advanced summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  color: var(--text-dim);
+  user-select: none;
+}
+
+.advanced summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced summary:hover {
+  color: var(--text);
+}
+
+.chevron svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+  transition: transform 0.15s;
+}
+
+.advanced[open] .chevron svg {
+  transform: rotate(90deg);
+}
+
+.adv-summary {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.adv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+  margin-top: 16px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field > span {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.field select,
+.field input {
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.field select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239aa2b8' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 14px;
+  padding-right: 28px;
+}
+
+.field select:hover,
+.field input:hover {
+  border-color: var(--border-strong);
+}
+
+.field select:focus,
+.field input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.adv-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin-top: 16px;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.check.danger {
+  color: var(--danger);
+}
+
+.check.danger input[type="checkbox"] {
+  accent-color: var(--danger);
+}
+
+.adv-toggles .btn {
+  margin-left: auto;
+}
+
+/* 任务详情里展示的本次选项 */
+.job-options {
+  font-size: 12px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  margin: -6px 0 14px;
+  word-break: break-all;
+}
+
+.job-options:empty {
+  display: none;
+}
+
 /* ---------- 按钮 ---------- */
 
 .btn {
@@ -871,5 +1020,13 @@ dialog::backdrop {
 
   .form-row label {
     width: auto;
+  }
+
+  .adv-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .adv-toggles .btn {
+    margin-left: 0;
   }
 }

@@ -25,6 +25,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from uhura import config as uhura_config
+from uhura.core.registry import (
+    ASR_REGISTRY,
+    TRANSLATOR_REGISTRY,
+    names,
+)
 from uhura.pipeline import VIDEO_EXT
 from uhura.web.jobs import JobManager, job_dict
 
@@ -49,6 +54,25 @@ DEFAULT_OUT_DIR = PROJECT_ROOT / "out"
 # ---------------- 请求模型 ----------------
 
 
+class JobOptions(BaseModel):
+    """单个任务的选项，覆盖配置文件中的对应项。
+
+    字符串为空表示沿用配置文件；render_* / force 总是生效。
+    """
+
+    asr_backend: str = ""
+    asr_model: str = ""
+    language: str = ""
+    translator_backend: str = ""
+    translator_model: str = ""
+    target: str = ""
+    glossary: str = ""
+    batch_size: int | None = None
+    render_srt: bool = True
+    render_ass: bool = True
+    force: bool = False
+
+
 class SubmitRequest(BaseModel):
     """提交任务请求。"""
 
@@ -57,6 +81,7 @@ class SubmitRequest(BaseModel):
     out_dir: str = ""
     # 目录模式下只处理这些文件（为空则处理整个目录）
     files: list[str] = []
+    options: JobOptions = JobOptions()
 
 
 class ConfigUpdate(BaseModel):
@@ -173,11 +198,73 @@ def create_app(
         out_dir = Path(req.out_dir.strip() or DEFAULT_OUT_DIR).expanduser()
         if not out_dir.is_absolute():
             out_dir = PROJECT_ROOT / out_dir
+        options = req.options.model_dump()
         try:
-            job = manager.submit(parent, out_dir, files=files or None)
+            job = manager.submit(
+                parent,
+                out_dir,
+                files=files or None,
+                options=options,
+            )
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         return job_dict(job)
+
+    @app.get("/api/options")
+    def get_options():
+        """下拉候选项与配置文件里的当前值。"""
+        cfg = uhura_config.load_config()
+
+        # 本地模型：扫描项目 models/ 下的目录
+        models = []
+        models_dir = PROJECT_ROOT / "models"
+        if models_dir.is_dir():
+            models = sorted(
+                p.name for p in models_dir.iterdir() if p.is_dir()
+            )
+        if cfg.asr.model and cfg.asr.model not in models:
+            models.insert(0, cfg.asr.model)
+
+        # 术语表：扫描 glossaries/ 下的子目录
+        glossaries = []
+        gdir = PROJECT_ROOT / "glossaries"
+        if gdir.is_dir():
+            glossaries = sorted(
+                p.name for p in gdir.iterdir() if p.is_dir()
+            )
+
+        return {
+            "asr_backends": names(ASR_REGISTRY),
+            "translator_backends": names(TRANSLATOR_REGISTRY),
+            "asr_models": models,
+            "translator_models": [
+                "deepseek-chat",
+                "deepseek-reasoner",
+            ],
+            "languages": [
+                "en", "zh", "ja", "ko", "fr", "de", "es", "ru",
+                "it", "pt",
+            ],
+            "targets": [
+                "zh-Hans", "zh-Hant", "en", "ja", "ko",
+                "fr", "de", "es",
+            ],
+            "glossaries": glossaries,
+            "defaults": {
+                "asr_backend": cfg.asr.backend,
+                "asr_model": cfg.asr.model,
+                "language": cfg.asr.language,
+                "translator_backend": cfg.translator.backend,
+                "translator_model": cfg.translator.model,
+                "target": cfg.translator.target,
+                "glossary": cfg.translator.glossary,
+                "batch_size": cfg.translator.batch_size,
+                "render_srt": cfg.renderer.srt,
+                "render_ass": cfg.renderer.ass,
+                "force": False,
+            },
+            "config_path": str(cfg.source) if cfg.source else None,
+        }
 
     @app.get("/api/jobs/{job_id}/episodes/{episode}/segments")
     def episode_segments(job_id: str, episode: str):

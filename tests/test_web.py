@@ -358,6 +358,159 @@ class TestJobManagerPersistence:
         assert m.list_jobs() == []
 
 
+class TestOptionsAPI:
+    """下拉候选项接口。"""
+
+    def test_lists_backends(self, client):
+        res = client.get("/api/options")
+        assert res.status_code == 200
+        data = res.json()
+        assert "mlx_whisper" in data["asr_backends"]
+        assert "deepseek" in data["translator_backends"]
+        assert "deepseek-chat" in data["translator_models"]
+        assert "en" in data["languages"]
+
+    def test_has_defaults(self, client):
+        data = client.get("/api/options").json()
+        d = data["defaults"]
+        for key in (
+            "asr_backend", "asr_model", "language",
+            "translator_backend", "translator_model", "target",
+            "glossary", "batch_size", "render_srt", "render_ass",
+            "force",
+        ):
+            assert key in d
+        assert d["force"] is False
+
+
+class TestJobOptions:
+    """任务级选项。"""
+
+    def _submit(self, client, tmp_path, options=None):
+        f = tmp_path / "a.mkv"
+        f.write_text("")
+        res = client.post("/api/jobs", json={
+            "directory": str(f),
+            "options": options or {},
+        })
+        assert res.status_code == 200
+        return res.json()
+
+    def test_options_stored_on_job(self, client, tmp_path):
+        job = self._submit(client, tmp_path, {
+            "language": "ja",
+            "target": "zh-Hant",
+            "force": True,
+        })
+        assert job["options"]["language"] == "ja"
+        assert job["options"]["target"] == "zh-Hant"
+        assert job["options"]["force"] is True
+
+    def test_options_defaults(self, client, tmp_path):
+        job = self._submit(client, tmp_path)
+        opts = job["options"]
+        assert opts["language"] == ""
+        assert opts["render_srt"] is True
+        assert opts["render_ass"] is True
+        assert opts["force"] is False
+
+    def test_options_survive_reload(self, client, tmp_path, monkeypatch):
+        import uhura.web.app as web_app
+
+        db = tmp_path / "reload.db"
+        monkeypatch.setattr(web_app, "JOB_DB_PATH", db)
+        app1 = web_app.create_app()
+        c1 = TestClient(app1)
+        f = tmp_path / "b.mkv"
+        f.write_text("")
+        res = c1.post("/api/jobs", json={
+            "directory": str(f),
+            "options": {"asr_model": "custom-model"},
+        })
+        job_id = res.json()["id"]
+
+        app2 = web_app.create_app()
+        c2 = TestClient(app2)
+        data = c2.get(f"/api/jobs/{job_id}").json()
+        assert data["options"]["asr_model"] == "custom-model"
+
+
+class TestBuildConfig:
+    """选项叠加到配置。"""
+
+    def test_empty_keeps_config(self, tmp_path, monkeypatch):
+        from uhura.web.jobs import build_config
+
+        cfg = build_config({})
+        assert cfg.asr.language          # 保持配置文件的值
+
+    def test_overrides(self):
+        from uhura.web.jobs import build_config
+
+        cfg = build_config({
+            "asr_backend": "mlx_whisper",
+            "asr_model": "m1",
+            "language": "ja",
+            "translator_model": "deepseek-reasoner",
+            "target": "zh-Hant",
+            "glossary": "tos",
+            "batch_size": 7,
+            "render_srt": False,
+            "render_ass": False,
+        })
+        assert cfg.asr.model == "m1"
+        assert cfg.asr.language == "ja"
+        assert cfg.translator.model == "deepseek-reasoner"
+        assert cfg.translator.target == "zh-Hant"
+        assert cfg.translator.glossary == "tos"
+        assert cfg.translator.batch_size == 7
+        assert cfg.renderer.srt is False
+        assert cfg.renderer.ass is False
+
+    def test_blank_string_ignored(self):
+        from uhura.web.jobs import build_config
+
+        base = build_config({})
+        cfg = build_config({"language": "  ", "asr_model": ""})
+        assert cfg.asr.language == base.asr.language
+        assert cfg.asr.model == base.asr.model
+
+
+class TestSchemaMigration:
+    """旧库缺少 options 列时自动补列。"""
+
+    def test_adds_options_column(self, tmp_path):
+        import sqlite3
+
+        p = tmp_path / "old.db"
+        db = sqlite3.connect(str(p))
+        db.execute("""
+            CREATE TABLE jobs (
+                id TEXT PRIMARY KEY, directory TEXT NOT NULL,
+                out_dir TEXT NOT NULL, status TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                cancelled INTEGER NOT NULL DEFAULT 0,
+                error TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        db.execute(
+            "INSERT INTO jobs VALUES "
+            "('j1', '/v', '/o', 'done', 1.0, 0, '')"
+        )
+        db.commit()
+        db.close()
+
+        m = JobManager(db_path=p)
+        job = m.get("j1")
+        assert job is not None
+        assert job.options == {}
+
+        db = sqlite3.connect(str(p))
+        cols = {r[1] for r in db.execute("PRAGMA table_info(jobs)")}
+        db.close()
+        assert "options" in cols
+
+
 class TestSegmentAPI:
     """字幕回放接口。"""
 

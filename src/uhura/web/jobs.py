@@ -64,6 +64,8 @@ class Job:
     created_at: float = field(default_factory=time.time)
     cancelled: bool = False
     error: str = ""
+    options: dict = field(default_factory=dict)
+    """本任务的选项快照（只含与配置文件不同的项）。"""
 
     def __post_init__(self):
         for v in self.videos:
@@ -185,6 +187,7 @@ class JobManager:
         target: Path,
         out_dir: Path,
         files: list[Path] | None = None,
+        options: dict | None = None,
     ) -> Job:
         """提交任务。
 
@@ -193,6 +196,7 @@ class JobManager:
             out_dir: 输出目录。
             files: 明确指定的视频文件列表；为 None 时从 target
                 递归收集（target 可以是单个视频或目录）。
+            options: 本任务的选项快照，覆盖配置文件中的对应项。
 
         Raises:
             ValueError: 没有可处理的视频。
@@ -206,6 +210,7 @@ class JobManager:
             directory=target,
             out_dir=out_dir,
             videos=videos,
+            options=dict(options or {}),
         )
         with self._lock:
             self._jobs[job.id] = job
@@ -258,7 +263,7 @@ class JobManager:
         self._publish(Event("job", job_dict(job)))
         self._save_job(job)
 
-        cfg = config.load_config()
+        cfg = build_config(job.options)
 
         for video in job.videos:
             if job.cancelled:
@@ -329,6 +334,7 @@ class JobManager:
                 video,
                 job.out_dir,
                 cfg,
+                force=bool(job.options.get("force")),
                 on_progress=on_progress,
                 on_segment=on_segment,
             )
@@ -355,6 +361,49 @@ class JobManager:
         self._save_job(job)
 
 
+# ---------------- 选项 → 配置 ----------------
+
+# 选项键 → (Config 上的位置, 属性名)
+_OPTION_TARGETS = {
+    "asr_backend": ("asr", "backend"),
+    "asr_model": ("asr", "model"),
+    "language": ("asr", "language"),
+    "translator_backend": ("translator", "backend"),
+    "translator_model": ("translator", "model"),
+    "target": ("translator", "target"),
+    "glossary": ("translator", "glossary"),
+    "batch_size": ("translator", "batch_size"),
+    "render_srt": ("renderer", "srt"),
+    "render_ass": ("renderer", "ass"),
+}
+
+
+def build_config(options: dict | None = None) -> config.Config:
+    """读取配置文件，并套用任务级选项。
+
+    Args:
+        options: 任务选项快照。空值（空串/None）表示沿用配置文件，
+            布尔项则总是覆盖。
+
+    Returns:
+        该任务专用的配置副本。
+    """
+    cfg = config.load_config()
+    opts = options or {}
+    for key, (section, attr) in _OPTION_TARGETS.items():
+        if key not in opts:
+            continue
+        value = opts[key]
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                continue
+        if value is None:
+            continue
+        setattr(getattr(cfg, section), attr, value)
+    return cfg
+
+
 # ---------------- 序列化 ----------------
 
 
@@ -376,6 +425,7 @@ def job_dict(job: Job) -> dict:
         "created_at": job.created_at,
         "cancelled": job.cancelled,
         "error": job.error,
+        "options": job.options,
         "episodes": [
             episode_dict(job.id, e) for e in job.episodes.values()
         ],
@@ -421,4 +471,5 @@ def _job_from_dict(d: dict) -> Job:
         created_at=float(d.get("created_at", time.time())),
         cancelled=bool(d.get("cancelled", False)),
         error=d.get("error", ""),
+        options=d.get("options") or {},
     )
