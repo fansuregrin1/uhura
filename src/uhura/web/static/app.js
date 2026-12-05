@@ -344,6 +344,12 @@ async function cancelJob() {
 
 // ---------- 目录浏览 ----------
 
+/** 生成引用 sprite 的矢量图标。 */
+function icon(id) {
+  return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">` +
+         `<use href="#${id}"/></svg>`;
+}
+
 async function browse(path) {
   const dlg = $("#browse-dialog");
   if (!dlg.open) return;
@@ -365,7 +371,8 @@ async function browse(path) {
     if (data.parent) {
       const li = document.createElement("li");
       li.className = "browse-item parent";
-      li.textContent = "上一级";
+      li.innerHTML = `${icon("i-up")}<span class="browse-item-name"></span>`;
+      li.querySelector(".browse-item-name").textContent = "上一级";
       li.onclick = () => browse(data.parent);
       ul.appendChild(li);
     }
@@ -373,7 +380,9 @@ async function browse(path) {
     for (const d of data.dirs) {
       const li = document.createElement("li");
       li.className = "browse-item dir";
-      li.textContent = d.name;
+      li.innerHTML =
+        `${icon("i-folder")}<span class="browse-item-name"></span>`;
+      li.querySelector(".browse-item-name").textContent = d.name;
       li.onclick = () => browse(d.path);
       ul.appendChild(li);
     }
@@ -382,11 +391,13 @@ async function browse(path) {
     for (const v of data.videos) {
       const li = document.createElement("li");
       li.className = "browse-item video";
-      if (state.pickedFiles.includes(v.path)) li.classList.add("picked");
       li.innerHTML = `
+        ${icon("i-film")}
         <span class="browse-item-name"></span>
         <span class="browse-item-size">${fmtSize(v.size)}</span>
+        <svg class="check" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>
       `;
+      if (state.pickedFiles.includes(v.path)) li.classList.add("picked");
       li.dataset.name = v.name;
       li.querySelector(".browse-item-name").textContent = v.name;
       li.onclick = () => toggleVideo(v.path);
