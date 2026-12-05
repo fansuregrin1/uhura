@@ -18,8 +18,10 @@ from pathlib import Path
 from typing import Callable
 
 from uhura import config
-from uhura.pipeline import collect_videos, process_one, video_stem
+from uhura.core.naming import video_stem
+from uhura.core.pipeline import process_one
 from uhura.core.store import JobStore
+from uhura.core.video import collect_videos
 
 # 字幕落盘节流：超过这么多条就写一次库
 SEGMENT_FLUSH_COUNT = 50

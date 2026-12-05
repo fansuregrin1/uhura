@@ -30,7 +30,7 @@ from uhura.core.registry import (
     TRANSLATOR_REGISTRY,
     names,
 )
-from uhura.pipeline import VIDEO_EXT
+from uhura.core.video import VIDEO_EXT
 from uhura.web.jobs import JobManager, job_dict
 
 STATIC_DIR = Path(__file__).parent / "static"

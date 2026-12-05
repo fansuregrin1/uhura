@@ -144,7 +144,7 @@ class TestCLIParser:
     def test_jobs_subcommand(self, monkeypatch):
         import sys
 
-        import uhura.pipeline as pipeline
+        import uhura.cli as cli
 
         captured = {}
 
@@ -152,11 +152,11 @@ class TestCLIParser:
             captured["action"] = args.action
             captured["job_id"] = args.job_id
 
-        monkeypatch.setattr(pipeline, "_cmd_jobs", fake_cmd)
+        monkeypatch.setattr(cli, "_cmd_jobs", fake_cmd)
         monkeypatch.setattr(
             sys, "argv", ["uhura", "jobs", "show", "abc"]
         )
-        pipeline.main()
+        cli.main()
         assert captured == {"action": "show", "job_id": "abc"}
 
     def test_transcribe_is_a_subcommand(self, monkeypatch):
@@ -165,12 +165,12 @@ class TestCLIParser:
 
         import pytest
 
-        import uhura.pipeline as pipeline
+        import uhura.cli as cli
 
         # argparse 对未知子命令会以 SystemExit(2) 退出
         monkeypatch.setattr(sys, "argv", ["uhura", "/tmp/x"])
         with pytest.raises(SystemExit) as ei:
-            pipeline.main()
+            cli.main()
         assert ei.value.code == 2
 
     def test_no_args_shows_help(self, monkeypatch):
@@ -178,26 +178,26 @@ class TestCLIParser:
 
         import pytest
 
-        import uhura.pipeline as pipeline
+        import uhura.cli as cli
 
         monkeypatch.setattr(sys, "argv", ["uhura"])
         with pytest.raises(SystemExit) as ei:
-            pipeline.main()
+            cli.main()
         assert ei.value.code == 1
 
     def test_list_default(self, monkeypatch):
         import sys
 
-        import uhura.pipeline as pipeline
+        import uhura.cli as cli
 
         captured = {}
 
         def fake_cmd(args):
             captured["action"] = args.action
 
-        monkeypatch.setattr(pipeline, "_cmd_jobs", fake_cmd)
+        monkeypatch.setattr(cli, "_cmd_jobs", fake_cmd)
         monkeypatch.setattr(sys, "argv", ["uhura", "jobs"])
-        pipeline.main()
+        cli.main()
         assert captured["action"] == "list"
 
 
@@ -205,10 +205,10 @@ class TestFmtTime:
     """时间格式化。"""
 
     def test_format(self):
-        from uhura.pipeline import _fmt_time
+        from uhura.cli import fmt_time
 
-        assert _fmt_time(65.5) == "01:05.500"
-        assert _fmt_time(0) == "00:00.000"
+        assert fmt_time(65.5) == "01:05.500"
+        assert fmt_time(0) == "00:00.000"
         assert time.strftime("%H")  # 环境可用
 
 
@@ -216,7 +216,7 @@ class TestDefaultDbPath:
     """数据库位置。"""
 
     def test_points_to_db_file(self):
-        from uhura.pipeline import default_db_path
+        from uhura.cli import default_db_path
 
         p = default_db_path()
         assert p.name == ".uhura.db"

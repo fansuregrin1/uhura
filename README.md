@@ -228,6 +228,9 @@ src/uhura/
 │   ├── types.py            Segment / Cue / Transcript
 │   ├── subtitle.py         SRT 读写
 │   ├── registry.py         插件注册表
+│   ├── naming.py           产物命名与断点判断
+│   ├── video.py            视频收集
+│   ├── pipeline.py         单集处理（ASR/翻译/渲染）
 │   ├── task.py             任务模型与执行（CLI/Web 共用）
 │   └── store.py            SQLite 任务库（CLI/Web 共用）
 ├── asr/                    ASR 后端（可插拔）
@@ -245,7 +248,8 @@ src/uhura/
 │   ├── app.py              FastAPI 路由 + SSE
 │   ├── jobs.py             任务管理器（线程/SSE）
 │   └── static/             前端（HTML/CSS/JS）
-└── pipeline.py             编排
+├── cli.py                  命令行（transcribe / jobs）
+└── pipeline.py             兼容入口（重新导出 core.*）
 ```
 
 ### 扩展新后端
