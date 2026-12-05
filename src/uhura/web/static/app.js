@@ -8,6 +8,9 @@ const state = {
   browsePath: null,
   browseParent: null,
   browseTarget: "dir",    // 浏览结果写回哪个输入框
+  browseMode: "dir",      // dir = 选目录；file = 选单个视频文件
+  pickedFiles: [],        // 文件模式下选中的文件
+  dirVideos: [],          // 当前目录里的视频（用于多选）
 };
 
 // ---------- 工具 ----------
@@ -247,27 +250,38 @@ function selectJob(jobId) {
 async function submitJob() {
   const dir = $("#dir-input").value.trim();
   const out = $("#out-input").value.trim();
+  const files = [...state.pickedFiles];
 
   if (!dir) {
-    alert("请先选择视频目录");
+    alert("请先选择视频目录或文件");
     return;
   }
 
   const btn = $("#submit-btn");
+  const label = btn.querySelector(".btn-label");
   btn.disabled = true;
-  btn.textContent = "提交中…";
+  label.textContent = "提交中…";
   try {
+    // 选了具体文件时只处理这些；否则整个目录一起处理
+    const payload = { directory: dir, out_dir: out };
+    if (files.length > 0 && files[0].startsWith(dir)) {
+      payload.files = files;
+    }
     const job = await api("/api/jobs", {
       method: "POST",
-      body: JSON.stringify({ directory: dir, out_dir: out }),
+      body: JSON.stringify(payload),
     });
+    if (files.length > 0) {
+      state.pickedFiles = [];
+      $("#dir-input").value = job.directory;
+    }
     state.jobs.set(job.id, job);
     selectJob(job.id);
   } catch (err) {
     alert(`提交失败：${err.message}`);
   } finally {
     btn.disabled = false;
-    btn.textContent = "开始处理";
+    label.textContent = "开始处理";
   }
 }
 
@@ -320,19 +334,18 @@ async function browse(path) {
       ul.appendChild(li);
     }
 
+    state.dirVideos = data.videos;
     for (const v of data.videos) {
       const li = document.createElement("li");
       li.className = "browse-item video";
+      if (state.pickedFiles.includes(v.path)) li.classList.add("picked");
       li.innerHTML = `
         <span class="browse-item-name"></span>
         <span class="browse-item-size">${fmtSize(v.size)}</span>
       `;
+      li.dataset.name = v.name;
       li.querySelector(".browse-item-name").textContent = v.name;
-      li.onclick = () => {
-        // 选中视频时，取其所在目录
-        const parent = v.path.substring(0, v.path.lastIndexOf("/"));
-        browse(parent);
-      };
+      li.onclick = () => toggleVideo(v.path);
       ul.appendChild(li);
     }
 
@@ -343,6 +356,7 @@ async function browse(path) {
       ul.appendChild(li);
     }
 
+    renderBrowseFooter();
     // 列表变化可能改变弹窗高度，重新校正位置
     adjustDialogBounds(dlg);
   } catch (err) {
@@ -353,13 +367,54 @@ async function browse(path) {
   }
 }
 
-function openBrowse(target = "dir", input = null) {
+function toggleVideo(path) {
+  const i = state.pickedFiles.indexOf(path);
+  if (i >= 0) state.pickedFiles.splice(i, 1);
+  else state.pickedFiles.push(path);
+  // 只更新勾选状态，不重新请求目录
+  document.querySelectorAll("#browse-list .browse-item.video")
+    .forEach((li) => {
+      const v = state.dirVideos.find(
+        (x) => x.name === li.dataset.name
+      );
+      li.classList.toggle(
+        "picked", !!v && state.pickedFiles.includes(v.path)
+      );
+    });
+  renderBrowseFooter();
+}
+
+function renderBrowseFooter() {
+  const sel = $("#browse-select");
+  const info = $("#browse-selection");
+  if (state.browseMode === "dir") {
+    info.textContent = state.browsePath || "";
+    sel.textContent = "选择此目录";
+  } else {
+    const n = state.pickedFiles.length;
+    info.textContent = n === 0
+      ? "点击视频文件选择（可多选）"
+      : `已选 ${n} 个文件`;
+    sel.textContent = n === 1 ? "处理此文件" : `处理选中的 ${n} 个文件`;
+  }
+  sel.disabled = state.browseMode === "dir" && !state.browsePath;
+}
+
+async function openBrowse(target = "dir", input = null) {
   const dlg = $("#browse-dialog");
   // 已经在浏览中，忽略重复打开
   if (dlg.open) return;
   state.browseTarget = target;
   state.browsePath = null;
   state.browseParent = null;
+  state.dirVideos = [];
+  state.pickedFiles = [];
+
+  // 输出目录只能选目录；视频来源既可选目录也可选文件
+  const allowFile = target !== "out";
+  $("#browse-mode").classList.toggle("hidden", !allowFile);
+  setBrowseMode("dir");
+
   $("#browse-path").textContent = "加载中…";
   $("#browse-up").disabled = true;
   const ul = $("#browse-list");
@@ -369,6 +424,14 @@ function openBrowse(target = "dir", input = null) {
   restoreDialogPos(dlg);
   const start = input && input.value.trim() ? input.value.trim() : "~";
   browse(start);
+}
+
+function setBrowseMode(mode) {
+  state.browseMode = mode;
+  document.querySelectorAll("#browse-mode button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mode === mode);
+  });
+  renderBrowseFooter();
 }
 
 function closeBrowse() {
@@ -482,12 +545,26 @@ function init() {
     if (e.target === e.currentTarget) closeBrowse();
   });
 
+  $("#browse-mode").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-mode]");
+    if (!btn) return;
+    setBrowseMode(btn.dataset.mode);
+  });
+
   $("#browse-select").onclick = () => {
-    if (state.browsePath) {
-      const input = state.browseTarget === "out"
-        ? $("#out-input")
-        : $("#dir-input");
+    const input = state.browseTarget === "out"
+      ? $("#out-input")
+      : $("#dir-input");
+
+    if (state.browseMode === "file" && state.pickedFiles.length > 0) {
+      // 选的是文件：输入框写所在目录，提交时只处理选中的文件
+      const first = state.pickedFiles[0];
+      const parent = first.substring(0, first.lastIndexOf("/"));
+      input.value = parent;
+      state.pickedFiles = [...state.pickedFiles];
+    } else if (state.browsePath) {
       input.value = state.browsePath;
+      state.pickedFiles = [];
     }
     closeBrowse();
   };

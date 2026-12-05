@@ -52,8 +52,11 @@ DEFAULT_OUT_DIR = PROJECT_ROOT / "out"
 class SubmitRequest(BaseModel):
     """提交任务请求。"""
 
+    # 兼容既有字段名：可以是目录，也可以是单个视频文件
     directory: str
     out_dir: str = ""
+    # 目录模式下只处理这些文件（为空则处理整个目录）
+    files: list[str] = []
 
 
 class ConfigUpdate(BaseModel):
@@ -133,18 +136,45 @@ def create_app(
 
     @app.post("/api/jobs")
     def submit(req: SubmitRequest):
-        """提交任务。"""
-        directory = Path(req.directory).expanduser()
-        if not directory.exists():
-            raise HTTPException(400, f"目录不存在: {directory}")
-        if not directory.is_dir():
-            raise HTTPException(400, f"不是目录: {directory}")
+        """提交任务。
+
+        req.directory 可以是目录（递归处理其中的视频）或单个
+        视频文件；目录模式下 req.files 非空时只处理这些文件。
+        """
+        target = Path(req.directory).expanduser()
+        if not target.exists():
+            raise HTTPException(400, f"路径不存在: {target}")
+
+        def _check_video(p: Path) -> Path:
+            if not p.is_file():
+                raise HTTPException(400, f"文件不存在: {p}")
+            if p.suffix.lower() not in VIDEO_EXT:
+                raise HTTPException(400, f"不是支持的视频文件: {p}")
+            return p.resolve()
+
+        files: list[Path] = []
+        if target.is_file():
+            if req.files:
+                raise HTTPException(
+                    400, "请选择目录或单个视频文件，不能同时指定"
+                )
+            parent = target.parent.resolve()
+            files = [_check_video(target)]
+        else:
+            parent = target.resolve()
+            for f in req.files:
+                p = _check_video(Path(f).expanduser())
+                if not p.is_relative_to(parent):
+                    raise HTTPException(
+                        400, f"文件不在所选目录内: {p}"
+                    )
+                files.append(p)
 
         out_dir = Path(req.out_dir.strip() or DEFAULT_OUT_DIR).expanduser()
         if not out_dir.is_absolute():
             out_dir = PROJECT_ROOT / out_dir
         try:
-            job = manager.submit(directory, out_dir)
+            job = manager.submit(parent, out_dir, files=files or None)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         return job_dict(job)

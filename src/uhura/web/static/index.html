@@ -46,10 +46,10 @@
           选择一个包含视频的目录，自动生成双语字幕。
         </p>
         <div class="form-row">
-          <label for="dir-input">视频目录</label>
+          <label for="dir-input">视频来源</label>
           <div class="input-group">
             <input id="dir-input" type="text"
-                   placeholder="点击浏览选择目录">
+                   placeholder="选择目录（整批）或单个视频文件">
             <button id="browse-btn" class="btn">浏览</button>
           </div>
         </div>
@@ -68,7 +68,7 @@
                  stroke-linejoin="round" aria-hidden="true">
               <polygon points="6 3 20 12 6 21 6 3"/>
             </svg>
-            开始处理
+            <span class="btn-label">开始处理</span>
           </button>
         </div>
       </div>
@@ -97,7 +97,11 @@
   <!-- 目录浏览器对话框（可拖动标题栏移动） -->
   <dialog id="browse-dialog">
     <div class="dialog-header" id="browse-drag-handle">
-      <h3>选择目录</h3>
+      <h3>选择视频</h3>
+      <div id="browse-mode" class="segmented">
+        <button type="button" data-mode="dir" class="active">整批（目录）</button>
+        <button type="button" data-mode="file">单个/多选文件</button>
+      </div>
       <button id="browse-up" class="btn small">上一级</button>
       <button id="browse-close" class="btn icon" aria-label="关闭">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -109,6 +113,7 @@
     <div class="dialog-path" id="browse-path"></div>
     <ul id="browse-list" class="browse-list"></ul>
     <div class="dialog-footer">
+      <span id="browse-selection" class="browse-selection"></span>
       <button id="browse-select" class="btn primary">选择此目录</button>
     </div>
   </dialog>

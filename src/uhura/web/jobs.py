@@ -175,15 +175,30 @@ class JobManager:
 
     # ---------- 任务操作 ----------
 
-    def submit(self, directory: Path, out_dir: Path) -> Job:
-        """提交任务。"""
-        videos = collect_videos(directory)
+    def submit(
+        self,
+        target: Path,
+        out_dir: Path,
+        files: list[Path] | None = None,
+    ) -> Job:
+        """提交任务。
+
+        Args:
+            target: 目标路径，用于任务展示和术语表定位。
+            out_dir: 输出目录。
+            files: 明确指定的视频文件列表；为 None 时从 target
+                递归收集（target 可以是单个视频或目录）。
+
+        Raises:
+            ValueError: 没有可处理的视频。
+        """
+        videos = files if files else collect_videos(target)
         if not videos:
-            raise ValueError(f"目录中没有视频文件: {directory}")
+            raise ValueError(f"没有找到视频文件: {target}")
 
         job = Job(
             id=uuid.uuid4().hex[:12],
-            directory=directory,
+            directory=target,
             out_dir=out_dir,
             videos=videos,
         )

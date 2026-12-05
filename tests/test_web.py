@@ -55,12 +55,77 @@ class TestJobs:
         })
         assert res.status_code == 400
 
-    def test_submit_not_a_dir(self, client, tmp_path):
+    def test_submit_single_file(self, client, tmp_path):
+        """单个视频文件可直接提交，只处理这一个。"""
+        f = tmp_path / "a.mkv"
+        f.write_text("")
+        (tmp_path / "b.mkv").write_text("")
+        res = client.post("/api/jobs", json={
+            "directory": str(f),
+            "out_dir": "out",
+        })
+        assert res.status_code == 200
+        data = res.json()
+        assert data["total"] == 1
+        assert data["episodes"][0]["name"] == "a"
+        assert data["directory"] == str(tmp_path.resolve())
+
+    def test_submit_non_video_file(self, client, tmp_path):
+        f = tmp_path / "notes.txt"
+        f.write_text("")
+        res = client.post("/api/jobs", json={
+            "directory": str(f),
+            "out_dir": "out",
+        })
+        assert res.status_code == 400
+
+    def test_submit_selected_files(self, client, tmp_path):
+        """目录 + files 时只处理选中的文件。"""
+        a = tmp_path / "a.mkv"
+        b = tmp_path / "b.mkv"
+        c = tmp_path / "c.mkv"
+        for f in (a, b, c):
+            f.write_text("")
+        res = client.post("/api/jobs", json={
+            "directory": str(tmp_path),
+            "out_dir": "out",
+            "files": [str(a), str(c)],
+        })
+        assert res.status_code == 200
+        names = [e["name"] for e in res.json()["episodes"]]
+        assert names == ["a", "c"]
+
+    def test_submit_file_outside_dir(self, client, tmp_path):
+        inside = tmp_path / "inside"
+        inside.mkdir()
+        (inside / "a.mkv").write_text("")
+        outside = tmp_path / "other"
+        outside.mkdir()
+        f = outside / "x.mkv"
+        f.write_text("")
+        res = client.post("/api/jobs", json={
+            "directory": str(inside),
+            "out_dir": "out",
+            "files": [str(f)],
+        })
+        assert res.status_code == 400
+
+    def test_submit_missing_selected_file(self, client, tmp_path):
+        (tmp_path / "a.mkv").write_text("")
+        res = client.post("/api/jobs", json={
+            "directory": str(tmp_path),
+            "out_dir": "out",
+            "files": [str(tmp_path / "nope.mkv")],
+        })
+        assert res.status_code == 400
+
+    def test_submit_file_with_files_conflict(self, client, tmp_path):
         f = tmp_path / "a.mkv"
         f.write_text("")
         res = client.post("/api/jobs", json={
             "directory": str(f),
             "out_dir": "out",
+            "files": [str(f)],
         })
         assert res.status_code == 400
 
