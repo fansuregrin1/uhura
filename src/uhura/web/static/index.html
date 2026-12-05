@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>uhura</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>uhura</h1>
+    <span class="subtitle">视频字幕生成工具</span>
+    <span id="conn-status" class="status offline">未连接</span>
+  </header>
+
+  <main>
+    <!-- 左侧：任务列表 -->
+    <aside class="sidebar">
+      <h2>任务</h2>
+      <ul id="job-list" class="job-list"></ul>
+    </aside>
+
+    <!-- 右侧：主区域 -->
+    <section class="content">
+      <!-- 新建任务 -->
+      <div class="card">
+        <h2>新建任务</h2>
+        <div class="form-row">
+          <label>视频目录</label>
+          <input id="dir-input" type="text" placeholder="点击浏览选择目录">
+          <button id="browse-btn" class="btn">浏览</button>
+        </div>
+        <div class="form-row">
+          <label>输出目录</label>
+          <input id="out-input" type="text" value="out">
+        </div>
+        <div class="form-row">
+          <button id="submit-btn" class="btn primary">开始处理</button>
+        </div>
+      </div>
+
+      <!-- 当前任务详情 -->
+      <div id="job-detail" class="card hidden">
+        <h2 id="job-title">未选择任务</h2>
+        <div class="job-meta" id="job-meta"></div>
+        <button id="cancel-btn" class="btn danger">取消任务</button>
+        <ul id="episode-list" class="episode-list"></ul>
+      </div>
+
+      <!-- 实时字幕 -->
+      <div id="console" class="card console hidden">
+        <h2>实时字幕 <span class="hint" id="console-ep"></span></h2>
+        <div id="console-body" class="console-body"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 目录浏览器对话框 -->
+  <dialog id="browse-dialog">
+    <div class="dialog-header">
+      <h3>选择目录</h3>
+      <button id="browse-close" class="btn small">关闭</button>
+    </div>
+    <div class="dialog-path" id="browse-path"></div>
+    <ul id="browse-list" class="browse-list"></ul>
+    <div class="dialog-footer">
+      <button id="browse-select" class="btn primary">选择此目录</button>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

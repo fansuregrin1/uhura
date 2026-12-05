@@ -33,6 +33,42 @@
 
 三个环节通过配置文件或命令行选择后端，互不耦合。
 
+## Web UI
+
+命令行之外还提供浏览器界面，适合不熟悉终端的用户。
+
+```bash
+# 安装 Web 依赖
+uv sync --extra web
+
+# 启动（默认 http://127.0.0.1:20230）
+uv run uhura-web
+
+# 局域网访问
+uv run uhura-web --host 0.0.0.0 --port 20230
+
+# 换端口
+uv run uhura-web --port 8080
+```
+
+界面包含：
+
+- **目录浏览器** — 点选视频目录，无需手输路径
+- **任务队列** — 提交后台任务，实时查看每集进度
+- **实时字幕** — ASR 转写过程中逐句显示识别结果
+- **取消任务** — 当前集跑完后停止后续处理
+
+技术实现：FastAPI + SSE（Server-Sent Events）推送事件。
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/jobs` | 任务列表 |
+| `POST /api/jobs` | 提交任务 |
+| `POST /api/jobs/{id}/cancel` | 取消任务 |
+| `GET /api/stream` | SSE 事件流 |
+| `GET /api/browse?path=` | 浏览目录 |
+| `GET/PUT /api/config` | 读写配置 |
+
 ## 快速开始
 
 ```bash
@@ -168,6 +204,13 @@ src/uhura/
 ├── glossary.py             术语表加载
 ├── config.py               TOML 配置
 ├── naming.py               Jellyfin 字幕命名
+├── suspect.py              可疑片段检测
+├── fixes.py                人工修正补丁
+├── web/                    Web UI（可选依赖）
+│   ├── __init__.py         uhura-web 入口
+│   ├── app.py              FastAPI 路由 + SSE
+│   ├── jobs.py             任务管理器
+│   └── static/             前端（HTML/CSS/JS）
 └── pipeline.py             编排
 ```
 

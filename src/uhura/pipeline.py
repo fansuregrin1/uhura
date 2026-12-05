@@ -20,6 +20,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Callable
 
 import uhura.backends  # noqa: F401  注册所有后端
 from uhura import asr, config, fixes, glossary, renderer, translator
@@ -33,6 +34,13 @@ from uhura.core.types import Cue, Transcript
 from uhura.validate import check_terms
 
 VIDEO_EXT = {".mkv", ".mp4", ".avi", ".ts", ".m4v"}
+
+# 回调类型
+ProgressFn = Callable[[str, int], None]
+"""进度回调：(阶段名, 百分比)。阶段名：asr / fixes / translate / render。"""
+
+SegmentFn = Callable[[dict], None]
+"""ASR 实时段落回调：{"start": float, "end": float, "text": str}。"""
 
 # ---------------- 产物后缀 ----------------
 # 命名规则：<视频名>.<内容类型>[.<语言对>].<格式>
@@ -86,6 +94,12 @@ def video_stem(video: Path) -> str:
 def ass_title(video: Path) -> str:
     """ASS Title：点号换空格。"""
     return video.stem.replace(".", " ").strip()
+
+
+def _emit(cb: ProgressFn | None, stage: str, percent: int) -> None:
+    """调用进度回调（若有）。"""
+    if cb is not None:
+        cb(stage, percent)
 
 
 def with_sfx(base: Path, suffix: str) -> Path:
@@ -146,8 +160,23 @@ def process_one(
     out_dir: Path,
     cfg: config.Config,
     force: bool = False,
+    on_progress: ProgressFn | None = None,
+    on_segment: SegmentFn | None = None,
 ) -> bool:
-    """处理单集（只补缺失的产物）。"""
+    """处理单集（只补缺失的产物）。
+
+    Args:
+        video: 视频路径。
+        out_dir: 输出目录。
+        cfg: 配置。
+        force: 忽略已有产物，全部重做。
+        on_progress: 进度回调，参数为 (阶段名, 百分比)。
+            为 None 时输出到 stdout。
+        on_segment: ASR 实时段落回调；为 None 时不启用实时输出。
+
+    Returns:
+        是否成功。
+    """
     name = video_stem(video)
     base = out_dir / name
     paths = output_paths(base, cfg)
@@ -158,6 +187,7 @@ def process_one(
         todo = {k: not p.exists() for k, p in paths.items()}
 
     if not any(todo.values()):
+        _emit(on_progress, "skip", 100)
         print(f"[跳过] {name}（产物已存在）", flush=True)
         return True
 
@@ -172,8 +202,9 @@ def process_one(
     need_asr = todo["asr"] or todo["transcript"]
     if need_asr:
         print(f"[1/3] ASR（{cfg.asr.backend}）...", flush=True)
+        _emit(on_progress, "asr", 0)
         try:
-            transcript = _run_asr(video, cfg)
+            transcript = _run_asr(video, cfg, on_segment=on_segment)
         except Exception as e:  # noqa: BLE001
             print(f"[失败] ASR: {e}", file=sys.stderr, flush=True)
             return False
@@ -181,11 +212,14 @@ def process_one(
         source_cues = segments_to_cues(transcript.segments)
         write_file(source_cues, source_srt)
         print(f"写入: {source_srt.name}", flush=True)
+        _emit(on_progress, "asr", 100)
     else:
         print("[1/3] ASR 跳过，复用已有源语言字幕", flush=True)
+        _emit(on_progress, "asr", 100)
         source_cues = parse_file(source_srt)
 
     # --- 1.5 应用人工修正补丁 ---
+    _emit(on_progress, "fixes", 0)
     fixes_list = fixes.load(base)
     if fixes_list:
         applied, unmatched = fixes.apply_to_cues(source_cues, fixes_list)
@@ -200,6 +234,7 @@ def process_one(
             )
         # 补丁改的是源语言行，需要重写保持同步
         write_file(source_cues, source_srt)
+    _emit(on_progress, "fixes", 100)
 
     # --- 2/3. 翻译 + 渲染 ---
     bi_srt = paths.get("bilingual_srt")
@@ -214,8 +249,11 @@ def process_one(
 
     if need_translate:
         print(f"[2/3] 翻译（{cfg.translator.backend}）...", flush=True)
+        _emit(on_progress, "translate", 0)
         try:
-            bi_cues = _run_translate(source_cues, cfg, video)
+            bi_cues = _run_translate(
+                source_cues, cfg, video, on_progress=on_progress
+            )
         except Exception as e:  # noqa: BLE001
             print(f"[失败] 翻译: {e}", file=sys.stderr, flush=True)
             return False
@@ -233,6 +271,7 @@ def process_one(
     # --- 渲染 ---
     if need_render_ass and bi_cues and bi_ass is not None:
         print("[3/3] 渲染...", flush=True)
+        _emit(on_progress, "render", 0)
         src = short_lang(cfg.asr.language)
         tgt = short_lang(cfg.translator.target)
         meta = {
@@ -246,20 +285,36 @@ def process_one(
         }
         renderer.write("ass", bi_cues, bi_ass, meta)
         print(f"写入: {bi_ass.name}", flush=True)
+        _emit(on_progress, "render", 100)
 
     print(f"[完成] {name}", flush=True)
+    _emit(on_progress, "done", 100)
     return True
 
 
-def _run_asr(video: Path, cfg: config.Config) -> Transcript:
+def _run_asr(
+    video: Path,
+    cfg: config.Config,
+    on_segment: SegmentFn | None = None,
+) -> Transcript:
     """建立 ASR 后端并转写。
 
-    段数统计由后端自己打印（v.pipeline 不再重复输出）。
+    段数统计由后端自己打印（pipeline 不再重复输出）。
+
+    Args:
+        video: 视频路径。
+        cfg: 配置。
+        on_segment: 实时段落回调；非 None 时后端会启用 verbose 输出。
+
+    Returns:
+        转写结果。
     """
     kwargs = {"model": cfg.asr.model}
     if cfg.asr.backend == "mlx_whisper":
         kwargs["word_timestamps"] = cfg.asr.word_timestamps
         kwargs["initial_prompt"] = cfg.asr.initial_prompt
+        if on_segment is not None:
+            kwargs["on_segment"] = on_segment
     backend = asr.create(cfg.asr.backend, **kwargs)
     return backend.transcribe(video, language=cfg.asr.language)
 
@@ -281,6 +336,7 @@ def _run_translate(
     cues: list[Cue],
     cfg: config.Config,
     video: Path | None = None,
+    on_progress: ProgressFn | None = None,
 ) -> list[Cue]:
     """翻译并组装双语字幕。
 
@@ -288,6 +344,7 @@ def _run_translate(
         cues: 英文 Cue。
         cfg: 配置。
         video: 视频路径，用于查找单集术语表。
+        on_progress: 进度回调；每批完成后按百分比回调。
     """
     g = _load_glossary(cfg, video)
     if g:
@@ -300,7 +357,8 @@ def _run_translate(
 
     singles = [" ".join(c.lines).strip() for c in cues]
     translations = translator.batch_translate(
-        backend, singles, cfg.translator.batch_size, g
+        backend, singles, cfg.translator.batch_size, g,
+        on_progress=on_progress,
     )
     translations = translator.repass(backend, singles, translations, g)
 

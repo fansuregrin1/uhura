@@ -11,6 +11,13 @@ dependencies = [
 
 [project.scripts]
 uhura = "uhura.pipeline:main"
+uhura-web = "uhura.web:main"
+
+[project.optional-dependencies]
+web = [
+    "fastapi>=0.165.1",
+    "uvicorn[standard]>=0.55.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
