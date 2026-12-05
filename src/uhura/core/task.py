@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import threading
 import time
-import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -19,6 +18,7 @@ from typing import Callable
 
 from uhura import config
 from uhura.core.naming import video_stem
+from uhura.core.snowflake import next_str
 from uhura.core.pipeline import process_one
 from uhura.core.store import JobStore
 from uhura.core.video import collect_videos
@@ -44,6 +44,8 @@ class EpisodeState:
     """单集进度。"""
 
     name: str
+    key: str = field(default_factory=next_str)
+    """单集业务 key（雪花 ID），字幕按它关联。"""
     status: JobStatus = JobStatus.PENDING
     stage: str = "idle"
     percent: int = 0
@@ -144,7 +146,7 @@ def make_job(
     if not videos:
         raise ValueError(f"没有找到视频文件: {target}")
     return Job(
-        id=uuid.uuid4().hex[:12],
+        id=next_str(),
         directory=target,
         out_dir=out_dir,
         videos=videos,
@@ -354,6 +356,7 @@ def job_dict(job: Job) -> dict:
 def episode_dict(job_id: str, ep: EpisodeState) -> dict:
     """序列化单集状态。"""
     return {
+        "id": ep.key,
         "job_id": job_id,
         "name": ep.name,
         "status": ep.status.value,
@@ -372,6 +375,7 @@ def job_from_dict(d: dict) -> Job:
     episodes = {
         e["name"]: EpisodeState(
             name=e["name"],
+            key=e.get("id", ""),
             status=JobStatus(e["status"]),
             stage=e.get("stage", "idle"),
             percent=int(e.get("percent", 0)),

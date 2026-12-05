@@ -350,7 +350,7 @@ class TestJobManagerPersistence:
         assert m.segments("j1", "E01")[0]["text"] == "a"
         assert m.segments("j1", "E02")[0]["text"] == "b"
 
-    def test_segments_reference_episode_id(self, tmp_path):
+    def test_segments_reference_episode_key(self, tmp_path):
         """segments 只存 episode_id，不重复存长视频名。"""
         import sqlite3
 
@@ -363,11 +363,17 @@ class TestJobManagerPersistence:
         db = sqlite3.connect(str(p))
         cols = [r[1] for r in db.execute("PRAGMA table_info(segments)")]
         row = db.execute(
-            "SELECT episode_id FROM segments"
+            "SELECT episode_key FROM segments"
+        ).fetchone()
+        ep = db.execute(
+            "SELECT episode_key FROM episodes"
         ).fetchone()
         db.close()
+        # 只存业务 key，不重复存长视频名
         assert "episode" not in cols and "job_id" not in cols
-        assert isinstance(row[0], int)
+        assert row[0] == ep[0]
+        # 雪花 ID 是长整数，按字符串保存
+        assert isinstance(row[0], str) and row[0].isdigit()
 
     def test_schema_created(self, tmp_path):
         import sqlite3
