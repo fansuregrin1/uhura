@@ -84,6 +84,8 @@ function renderJobList() {
     li.onclick = () => selectJob(job.id);
     ul.appendChild(li);
   }
+
+  $("#job-empty").classList.toggle("hidden", jobs.length > 0);
 }
 
 // ---------- 渲染：任务详情 ----------
@@ -104,7 +106,7 @@ function renderJobDetail() {
     stageCount[ep.status] = (stageCount[ep.status] || 0) + 1;
   }
   const parts = Object.entries(stageCount)
-    .map(([k, v]) => `${k}: ${v}`)
+    .map(([k, v]) => `${STATUS_LABEL[k] || k} ${v}`)
     .join(" · ");
   $("#job-meta").textContent =
     `${job.directory} → ${job.out_dir} · ${parts}`;
@@ -322,9 +324,10 @@ async function browse(path) {
       const li = document.createElement("li");
       li.className = "browse-item video";
       li.innerHTML = `
-        <span>${v.name}</span>
+        <span class="browse-item-name"></span>
         <span class="browse-item-size">${fmtSize(v.size)}</span>
       `;
+      li.querySelector(".browse-item-name").textContent = v.name;
       li.onclick = () => {
         // 选中视频时，取其所在目录
         const parent = v.path.substring(0, v.path.lastIndexOf("/"));
@@ -332,6 +335,16 @@ async function browse(path) {
       };
       ul.appendChild(li);
     }
+
+    if (data.dirs.length === 0 && data.videos.length === 0) {
+      const li = document.createElement("li");
+      li.className = "browse-item empty";
+      li.textContent = "（空目录）";
+      ul.appendChild(li);
+    }
+
+    // 列表变化可能改变弹窗高度，重新校正位置
+    adjustDialogBounds(dlg);
   } catch (err) {
     if (dlg.open) {
       $("#browse-list").classList.remove("loading");
@@ -353,6 +366,7 @@ function openBrowse(target = "dir", input = null) {
   ul.innerHTML = "";
   ul.classList.add("loading");
   dlg.showModal();
+  restoreDialogPos(dlg);
   const start = input && input.value.trim() ? input.value.trim() : "~";
   browse(start);
 }
@@ -360,6 +374,90 @@ function openBrowse(target = "dir", input = null) {
 function closeBrowse() {
   const dlg = $("#browse-dialog");
   if (dlg.open) dlg.close();
+}
+
+// ---------- 拖动对话框 ----------
+//
+// 弹窗默认居中（CSS 用 inset:0 + margin:auto 实现），拖动时改
+// 用 left/top 绝对定位，并限制在可视区域内。
+
+let dialogPos = null;
+
+function clampDialogPos(x, y, pw, ph) {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  // 至少留 80px 在视口内，避免拖出去再也抓不回来
+  return {
+    x: Math.min(Math.max(x, 80 - pw), vw - 80),
+    y: Math.min(Math.max(y, 0), vh - 48),
+  };
+}
+
+function applyDialogPos(dlg, x, y) {
+  const { x: cx, y: cy } = clampDialogPos(
+    x, y, dlg.offsetWidth, dlg.offsetHeight
+  );
+  dlg.style.left = `${cx}px`;
+  dlg.style.top = `${cy}px`;
+  dlg.style.right = "auto";
+  dlg.style.bottom = "auto";
+  dlg.style.margin = "0";
+  dialogPos = { x: cx, y: cy };
+}
+
+function restoreDialogPos(dlg) {
+  if (!dialogPos) return;
+  applyDialogPos(dlg, dialogPos.x, dialogPos.y);
+}
+
+/** 位置固定后，内容变化导致尺寸改变时重新校正到可视区内。 */
+function adjustDialogBounds(dlg) {
+  if (dialogPos && dlg.open) {
+    applyDialogPos(dlg, dialogPos.x, dialogPos.y);
+  }
+}
+
+function setupDialogDrag() {
+  const dlg = $("#browse-dialog");
+  const handle = $("#browse-drag-handle");
+  if (!dlg || !handle) return;
+
+  // 拖动标题栏时不误触按钮
+  handle.querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  });
+
+  let drag = null;
+
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    const rect = dlg.getBoundingClientRect();
+    drag = {
+      id: e.pointerId,
+      dx: e.clientX - rect.left,
+      dy: e.clientY - rect.top,
+    };
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add("dragging");
+    e.preventDefault();
+  });
+
+  handle.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    applyDialogPos(dlg, e.clientX - drag.dx, e.clientY - drag.dy);
+  });
+
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag = null;
+    handle.classList.remove("dragging");
+  };
+
+  handle.addEventListener("pointerup", end);
+  handle.addEventListener("pointercancel", end);
+
+  // 窗口尺寸变化后把弹窗拉回可视区
+  window.addEventListener("resize", () => adjustDialogBounds(dlg));
 }
 
 // ---------- 初始化 ----------
@@ -393,6 +491,8 @@ function init() {
     }
     closeBrowse();
   };
+
+  setupDialogDrag();
 
   // 初始加载任务列表
   api("/api/jobs").then((jobs) => {

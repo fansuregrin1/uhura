@@ -4,20 +4,37 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>uhura</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236c8cff' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 12a8 8 0 0 1 16 0'/%3E%3Cpath d='M8 12a4 4 0 0 1 8 0'/%3E%3Cpath d='M12 12v8'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <header>
-    <h1>uhura</h1>
-    <span class="subtitle">视频字幕生成工具</span>
-    <span id="conn-status" class="status offline">未连接</span>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 12a8 8 0 0 1 16 0"/>
+          <path d="M8 12a4 4 0 0 1 8 0"/>
+          <path d="M12 12v8"/>
+          <circle cx="12" cy="20" r="1.5" fill="currentColor" stroke="none"/>
+        </svg>
+      </span>
+      <div class="brand-text">
+        <h1>uhura</h1>
+        <span class="subtitle">视频字幕生成工具</span>
+      </div>
+    </div>
+    <span id="conn-status" class="status offline">
+      <span class="dot"></span>未连接
+    </span>
   </header>
 
   <main>
     <!-- 左侧：任务列表 -->
     <aside class="sidebar">
-      <h2>任务</h2>
+      <h2>任务历史</h2>
       <ul id="job-list" class="job-list"></ul>
+      <p id="job-empty" class="empty-hint">还没有任务</p>
     </aside>
 
     <!-- 右侧：主区域 -->
@@ -25,43 +42,69 @@
       <!-- 新建任务 -->
       <div class="card">
         <h2>新建任务</h2>
+        <p class="card-desc">
+          选择一个包含视频的目录，自动生成双语字幕。
+        </p>
         <div class="form-row">
-          <label>视频目录</label>
-          <input id="dir-input" type="text" placeholder="点击浏览选择目录">
-          <button id="browse-btn" class="btn">浏览</button>
+          <label for="dir-input">视频目录</label>
+          <div class="input-group">
+            <input id="dir-input" type="text"
+                   placeholder="点击浏览选择目录">
+            <button id="browse-btn" class="btn">浏览</button>
+          </div>
         </div>
         <div class="form-row">
-          <label>输出目录</label>
-          <input id="out-input" type="text" placeholder="留空则使用项目下的 out/">
-          <button id="browse-out-btn" class="btn">浏览</button>
+          <label for="out-input">输出目录</label>
+          <div class="input-group">
+            <input id="out-input" type="text"
+                   placeholder="留空则使用项目下的 out/">
+            <button id="browse-out-btn" class="btn">浏览</button>
+          </div>
         </div>
-        <div class="form-row">
-          <button id="submit-btn" class="btn primary">开始处理</button>
+        <div class="form-row actions">
+          <button id="submit-btn" class="btn primary">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round"
+                 stroke-linejoin="round" aria-hidden="true">
+              <polygon points="6 3 20 12 6 21 6 3"/>
+            </svg>
+            开始处理
+          </button>
         </div>
       </div>
 
       <!-- 当前任务详情 -->
       <div id="job-detail" class="card hidden">
-        <h2 id="job-title">未选择任务</h2>
+        <div class="card-head">
+          <h2 id="job-title">未选择任务</h2>
+          <button id="cancel-btn" class="btn danger small">取消任务</button>
+        </div>
         <div class="job-meta" id="job-meta"></div>
-        <button id="cancel-btn" class="btn danger">取消任务</button>
         <ul id="episode-list" class="episode-list"></ul>
       </div>
 
       <!-- 实时字幕 -->
       <div id="console" class="card console hidden">
-        <h2>实时字幕 <span class="hint" id="console-ep"></span></h2>
+        <div class="card-head">
+          <h2>实时字幕</h2>
+          <span class="hint" id="console-ep"></span>
+        </div>
         <div id="console-body" class="console-body"></div>
       </div>
     </section>
   </main>
 
-  <!-- 目录浏览器对话框 -->
+  <!-- 目录浏览器对话框（可拖动标题栏移动） -->
   <dialog id="browse-dialog">
-    <div class="dialog-header">
+    <div class="dialog-header" id="browse-drag-handle">
       <h3>选择目录</h3>
       <button id="browse-up" class="btn small">上一级</button>
-      <button id="browse-close" class="btn small">关闭</button>
+      <button id="browse-close" class="btn icon" aria-label="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"/>
+        </svg>
+      </button>
     </div>
     <div class="dialog-path" id="browse-path"></div>
     <ul id="browse-list" class="browse-list"></ul>
