@@ -32,6 +32,7 @@ from uhura.core.registry import (
 )
 from uhura.pipeline import VIDEO_EXT
 from uhura.web.jobs import JobManager, job_dict
+from uhura.web.store import migrate_legacy
 
 STATIC_DIR = Path(__file__).parent / "static"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -40,11 +41,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 # 即项目根或用户主目录），否则放项目根；都没有再退回用户主目录。
 _cfg = uhura_config.find_config()
 if _cfg is not None:
-    JOB_DB_PATH = _cfg.resolve().parent / ".uhura-web.db"
+    JOB_DB_PATH = _cfg.resolve().parent / ".uhura.db"
 elif (PROJECT_ROOT / "pyproject.toml").exists():
-    JOB_DB_PATH = PROJECT_ROOT / ".uhura-web.db"
+    JOB_DB_PATH = PROJECT_ROOT / ".uhura.db"
 else:
-    JOB_DB_PATH = Path.home() / ".uhura-web.db"
+    JOB_DB_PATH = Path.home() / ".uhura.db"
 
 # 任务的默认输出目录：项目根下的 out（与 CLI 默认一致，
 # 但为绝对路径，便于界面展示和跨 cwd 追踪）。
@@ -107,6 +108,7 @@ def create_app(
         FastAPI 实例。
     """
     app = FastAPI(title="uhura", version="0.1.0")
+    migrate_legacy(JOB_DB_PATH)
     manager = JobManager(db_path=JOB_DB_PATH)
     manager.start()
 

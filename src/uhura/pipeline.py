@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -405,8 +407,143 @@ def collect_videos(target: Path) -> list[Path]:
     )
 
 
+# ---------------- 任务存储 ----------------
+
+
+def default_db_path() -> Path:
+    """任务数据库位置。
+
+    优先放配置目录（$UHURA_CONFIG 所在目录，即项目根或用户
+    主目录），否则放项目根；都没有再退回用户主目录。
+    """
+    cfg_path = config.find_config()
+    if cfg_path is not None:
+        return cfg_path.resolve().parent / ".uhura.db"
+    root = Path(__file__).resolve().parents[2]
+    if (root / "pyproject.toml").exists():
+        return root / ".uhura.db"
+    return Path.home() / ".uhura.db"
+
+
+def open_store(enabled: bool = True):
+    """打开任务存储；失败时返回 None（不阻止处理）。
+
+    打开时顺手把上次中断的未完成任务标记为失败，避免一直显示
+    “运行中”。
+    """
+    if not enabled:
+        return None
+    import uhura.web.store as store_mod
+
+    try:
+        store_mod.migrate_legacy(default_db_path())
+        store = store_mod.JobStore(default_db_path())
+        store.mark_interrupted()
+        return store
+    except Exception as e:  # noqa: BLE001
+        print(f"[警告] 无法打开任务数据库，本次不记录: {e}",
+              file=sys.stderr, flush=True)
+        return None
+
+
+def _cmd_jobs(args) -> None:
+    """uhura jobs 子命令：查看历史任务。"""
+    from uhura.core.task import JobStatus, job_from_dict
+
+    store = open_store()
+    if store is None:
+        sys.exit("无法打开任务数据库")
+
+    if args.action in ("list", "show") and not args.job_id:
+        jobs = store.snapshot_jobs()
+        if not jobs:
+            print("还没有任务记录")
+            return
+        for d in jobs:
+            j = job_from_dict(d)
+            when = time.strftime(
+                "%Y-%m-%d %H:%M", time.localtime(j.created_at)
+            )
+            label = {
+                JobStatus.DONE: "完成",
+                JobStatus.RUNNING: "运行中",
+                JobStatus.PENDING: "等待",
+                JobStatus.FAILED: "失败",
+                JobStatus.CANCELLED: "已取消",
+            }[j.status]
+            print(
+                f"{j.id}  {when}  {label:4}  "
+                f"{d.get('done', 0)}/{d.get('total', 0)}  "
+                f"{j.directory}"
+            )
+        return
+
+    job = next(
+        (job_from_dict(d) for d in store.snapshot_jobs()
+         if d["id"] == args.job_id),
+        None,
+    )
+    if job is None:
+        sys.exit(f"任务不存在: {args.job_id}")
+
+    if args.action == "show":
+        print(f"任务 {job.id}  {job.status.value}  {job.directory}")
+        print(f"输出目录: {job.out_dir}")
+        if job.options:
+            print(f"选项: {job.options}")
+        for ep in job.episodes.values():
+            extra = f"  {ep.error}" if ep.error else ""
+            print(
+                f"  {ep.name}  {ep.status.value}  "
+                f"{ep.stage} {ep.percent}%  "
+                f"字幕 {ep.segments} 条{extra}"
+            )
+        return
+
+    if args.action == "segments":
+        if not args.episode:
+            sys.exit("请指定单集名：uhura jobs segments <id> <episode>")
+        segs = store.load_segments(job.id, args.episode)
+        if not segs:
+            print("没有字幕记录")
+            return
+        for s in segs:
+            print(f"{_fmt_time(s['start'])}  {s['text']}")
+        return
+
+    sys.exit(f"未知操作: {args.action}")
+
+
+def _fmt_time(sec: float) -> str:
+    """秒 → mm:ss.mmm。"""
+    m = int(sec // 60)
+    s = sec % 60
+    return f"{m:02d}:{s:06.3f}"
+
+
+def _apply_cli_options(options: dict, config_path: Path | None = None):
+    """按命令行选项构建配置（用于打印摘要并传给流水线）。"""
+    from uhura.core.task import build_config
+
+    return build_config(options, config_path)
+
+
 def main():
-    ap = argparse.ArgumentParser()
+    # `uhura jobs ...` 走子命令；其余情况沿用 `uhura <target>`。
+    # 子命令：不带子命令时按 `uhura <target>` 处理，保持向后兼容
+    parser = argparse.ArgumentParser(prog="uhura")
+    sub = parser.add_subparsers(dest="command")
+
+    jobs_p = sub.add_parser("jobs", help="查看任务记录")
+    jobs_p.add_argument(
+        "action", nargs="?", default="list",
+        choices=["list", "show", "segments"],
+        help="list（默认）/ show / segments",
+    )
+    jobs_p.add_argument("job_id", nargs="?")
+    jobs_p.add_argument("episode", nargs="?")
+
+    ap = sub.add_parser("run", help="处理视频（默认命令）")
     ap.add_argument("target", help="视频文件或目录")
     ap.add_argument("-o", "--out", default="out", help="输出目录")
     ap.add_argument("--force", action="store_true", help="强制重做")
@@ -421,34 +558,59 @@ def main():
     ap.add_argument("--glossary", help="术语表名或路径")
     ap.add_argument("--no-ass", action="store_true", help="不生成 ASS")
     ap.add_argument("--no-srt", action="store_true", help="不生成双语 SRT")
-    args = ap.parse_args()
+    ap.add_argument(
+        "--no-record", action="store_true",
+        help="不记录任务到数据库",
+    )
+    # 先判断是否带已知子命令；没有则把整个命令行当作 run 的参数，
+    # 以兼容 `uhura <target> [选项]` 的旧用法。
+    first = sys.argv[1] if len(sys.argv) > 1 else ""
+    if first not in ("jobs", "run"):
+        args = parser.parse_args(["run", *sys.argv[1:]])
+    else:
+        args = parser.parse_args()
 
-    cfg = config.load_config(Path(args.config) if args.config else None)
-    # 命令行覆盖
+    if args.command == "jobs":
+        _cmd_jobs(args)
+        return
+
+    # 命令行覆盖 → 选项快照（与 Web UI 同一套语义）
+    options: dict = {}
     if args.asr:
-        cfg.asr.backend = args.asr
+        options["asr_backend"] = args.asr
     if args.asr_model:
-        cfg.asr.model = args.asr_model
+        options["asr_model"] = args.asr_model
     if args.language:
-        cfg.asr.language = args.language
+        options["language"] = args.language
     if args.translator:
-        cfg.translator.backend = args.translator
+        options["translator_backend"] = args.translator
     if args.translator_model:
-        cfg.translator.model = args.translator_model
+        options["translator_model"] = args.translator_model
     if args.glossary:
-        cfg.translator.glossary = args.glossary
+        options["glossary"] = args.glossary
     if args.no_ass:
-        cfg.renderer.ass = False
+        options["render_ass"] = False
     if args.no_srt:
-        cfg.renderer.srt = False
+        options["render_srt"] = False
+    if args.force:
+        options["force"] = True
+
+    config_path = Path(args.config) if args.config else None
 
     target = Path(args.target)
     if not target.exists():
         sys.exit(f"路径不存在: {target}")
 
-    videos = collect_videos(target)
-    if not videos:
-        sys.exit(f"未找到视频文件: {target}")
+    from uhura.core.task import JobRunner, job_dict, make_job
+
+    try:
+        job = make_job(target, Path(args.out), options=options)
+    except ValueError as e:
+        sys.exit(str(e))
+
+    # 先打开库（顺手清理上次中断的任务），再写入本次任务
+    store = open_store(enabled=not args.no_record)
+    cfg = _apply_cli_options(options, config_path)
 
     print(
         f"ASR={cfg.asr.backend}({cfg.asr.model})  "
@@ -456,17 +618,53 @@ def main():
         f"术语表={cfg.translator.glossary or '(无)'}",
         flush=True,
     )
-    print(f"共 {len(videos)} 个视频，输出到 {args.out}", flush=True)
+    print(f"共 {len(job.videos)} 个视频，输出到 {args.out}", flush=True)
 
-    ok = fail = 0
-    failed: list[str] = []
-    for i, v in enumerate(videos, 1):
-        print(f"\n[{i}/{len(videos)}]", end=" ", flush=True)
-        if process_one(v, Path(args.out), cfg, args.force):
-            ok += 1
-        else:
-            fail += 1
-            failed.append(v.name)
+    if store is not None:
+        store.save_job(job_dict(job))
+        store.set_pid(job.id, os.getpid())
+        print(
+            f"任务 {job.id}（`uhura jobs show {job.id}` 查看）",
+            flush=True,
+        )
+
+    total = len(job.videos)
+    counter = {"n": 0}
+    printed: set[str] = set()
+
+    def on_progress(j, ep):
+        """每集结束时打印一行。"""
+        if ep.status.value not in ("done", "failed"):
+            return
+        if ep.name in printed:
+            return
+        printed.add(ep.name)
+        counter["n"] += 1
+        mark = "完成" if ep.status.value == "done" else "失败"
+        print(
+            f"[{counter['n']}/{total}] {mark}  {ep.name}",
+            flush=True,
+        )
+
+    runner = JobRunner(
+        store=store,
+        on_progress=on_progress,
+        config_path=config_path,
+    )
+    runner.run(job)
+
+    ok = sum(
+        1 for e in job.episodes.values()
+        if e.status.value == "done"
+    )
+    fail = sum(
+        1 for e in job.episodes.values()
+        if e.status.value == "failed"
+    )
+    failed = [
+        e.name for e in job.episodes.values()
+        if e.status.value == "failed"
+    ]
 
     print(f"\n{'=' * 60}")
     print(f"成功 {ok}，失败 {fail}")

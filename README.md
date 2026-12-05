@@ -90,7 +90,32 @@ uv run uhura video.mkv --glossary tos
 
 # 只出 SRT，不生成 ASS
 uv run uhura video.mkv --no-ass
+
+# 也支持显式的 run 子命令
+uv run uhura run video.mkv
 ```
+
+## 任务记录
+
+每次运行都会记为一个「任务」，存入 `.uhura.db`（SQLite），
+CLI 与 Web UI 共用同一份记录：
+
+```bash
+# 查看历史任务
+uv run uhura jobs
+
+# 查看某个任务的每集状态与所用选项
+uv run uhura jobs show <id>
+
+# 回放某集已保存的字幕
+uv run uhura jobs segments <id> <episode>
+
+# 本次不记录
+uv run uhura video.mkv --no-record
+```
+
+CLI 跑完的任务可以直接在 Web UI 里看到进度并回放字幕；
+反过来在 Web 里提交的任务也能用 `uhura jobs` 查询。
 
 ## 人工修正 ASR 错误
 
@@ -206,6 +231,7 @@ src/uhura/
 ├── asr/                    ASR 后端（可插拔）
 ├── translator/             翻译后端（可插拔）
 ├── renderer/               渲染器
+├── core/task.py            任务模型与执行（CLI/Web 共用）
 ├── postprocess.py          转写后处理（幻觉过滤、切句）
 ├── validate.py             译文校验（术语、漏译）
 ├── glossary.py             术语表加载
@@ -216,7 +242,7 @@ src/uhura/
 ├── web/                    Web UI（可选依赖）
 │   ├── __init__.py         uhura-web 入口
 │   ├── app.py              FastAPI 路由 + SSE
-│   ├── jobs.py             任务管理器
+│   ├── jobs.py             任务管理器（线程/SSE）
 │   ├── store.py            SQLite 存储（任务/进度/字幕）
 │   └── static/             前端（HTML/CSS/JS）
 └── pipeline.py             编排

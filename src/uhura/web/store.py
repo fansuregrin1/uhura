@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import time
 from pathlib import Path
@@ -27,7 +28,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at    REAL NOT NULL,
     cancelled     INTEGER NOT NULL DEFAULT 0,
     error         TEXT NOT NULL DEFAULT '',
-    options       TEXT NOT NULL DEFAULT '{}'
+    options       TEXT NOT NULL DEFAULT '{}',
+    pid           INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS episodes (
@@ -54,6 +56,41 @@ CREATE TABLE IF NOT EXISTS segments (
 CREATE INDEX IF NOT EXISTS idx_segments_episode
     ON segments(job_id, episode, start);
 """
+
+
+def _alive(pid: int) -> bool:
+    """判断进程是否仍在运行。"""
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def migrate_legacy(path: Path) -> None:
+    """把旧版数据库文件名迁移到新名字。
+
+    早期 Web UI 用的是 ``.uhura-web.db``，后来与 CLI 共用，
+    改名为 ``.uhura.db``。旧文件存在而新文件不存在时直接改名。
+
+    Args:
+        path: 新数据库路径。
+    """
+    old = path.with_name(".uhura-web.db")
+    if path.exists() or not old.exists():
+        return
+    try:
+        old.rename(path)
+        for suffix in ("-wal", "-shm"):
+            src = old.with_name(old.name + suffix)
+            if src.exists():
+                src.rename(path.with_name(path.name + suffix))
+    except OSError:
+        pass
 
 
 class JobStore:
@@ -90,6 +127,11 @@ class JobStore:
                 "ALTER TABLE jobs ADD COLUMN options TEXT NOT NULL "
                 "DEFAULT '{}'"
             )
+        if "pid" not in cols:
+            self._db.execute(
+                "ALTER TABLE jobs ADD COLUMN pid INTEGER NOT NULL "
+                "DEFAULT 0"
+            )
 
     @property
     def db(self) -> sqlite3.Connection:
@@ -117,11 +159,19 @@ class JobStore:
         ep_rows = self.db.execute(
             "SELECT * FROM episodes ORDER BY rowid"
         ).fetchall()
+        # 字幕条数直接统计 segments 表，保持与实际数据一致
+        counts: dict[tuple[str, str], int] = {
+            (r["job_id"], r["episode"]): r["n"]
+            for r in self.db.execute(
+                "SELECT job_id, episode, COUNT(*) AS n FROM segments "
+                "GROUP BY job_id, episode"
+            )
+        }
         by_job: dict[str, list[dict]] = {}
         for r in ep_rows:
-            by_job.setdefault(r["job_id"], []).append(
-                _episode_from_row(r)
-            )
+            ep = _episode_from_row(r)
+            ep["segments"] = counts.get((r["job_id"], r["name"]), 0)
+            by_job.setdefault(r["job_id"], []).append(ep)
         out = []
         for r in rows:
             job = _job_from_row(r)
@@ -191,27 +241,49 @@ class JobStore:
             )
 
     def mark_interrupted(self) -> int:
-        """把上次进程遗留的未完成任务标记为失败。
+        """把所属进程已退出的未完成任务标记为失败。
+
+        同机可能同时跑多个 CLI（或 CLI + Web）。只清理真正已经
+        不存在进程留下的任务，避免误伤正在运行的其他任务。
 
         Returns:
             受影响的任务数。
         """
         db = self.db
+        rows = db.execute(
+            "SELECT id, pid FROM jobs WHERE status IN "
+            "('pending', 'running')"
+        ).fetchall()
+        stale = [r["id"] for r in rows if not _alive(r["pid"])]
+        if not stale:
+            return 0
+        marks = ",".join("?" * len(stale))
         with db:
-            cur = db.execute(
-                """
-                UPDATE jobs SET status='failed', error='服务重启，任务中断'
-                WHERE status IN ('pending', 'running')
-                """
+            db.execute(
+                f"""
+                UPDATE jobs SET status='failed',
+                    error='任务进程已退出'
+                WHERE id IN ({marks})
+                """,
+                stale,
             )
             db.execute(
-                """
+                f"""
                 UPDATE episodes SET status='failed', stage='failed',
-                    error='服务重启，任务中断'
-                WHERE status IN ('pending', 'running')
-                """
+                    error='任务进程已退出'
+                WHERE job_id IN ({marks})
+                  AND status IN ('pending', 'running')
+                """,
+                stale,
             )
-        return cur.rowcount
+        return len(stale)
+
+    def set_pid(self, job_id: str, pid: int) -> None:
+        """记录提交该任务的进程号。"""
+        with self.db:
+            self.db.execute(
+                "UPDATE jobs SET pid = ? WHERE id = ?", (pid, job_id)
+            )
 
     # ---------- segments ----------
 

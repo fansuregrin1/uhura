@@ -29,6 +29,8 @@ preview/
 uhura.toml
 
 # Web UI 任务历史（SQLite）
+.uhura.db
+.uhura.db-wal
+.uhura.db-shm
+# 旧版数据库名
 .uhura-web.db
-.uhura-web.db-wal
-.uhura-web.db-shm
