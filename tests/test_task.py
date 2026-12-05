@@ -115,13 +115,13 @@ class TestStorePid:
         import os
 
         store = self._store(tmp_path)
-        self._add_job(store, "alive", os.getpid())
+        self._add_job(store, "100000000000000001", os.getpid())
         assert store.mark_interrupted() == 0
         assert store.snapshot_jobs()[0]["status"] == "running"
 
     def test_dead_pid_marked(self, tmp_path):
         store = self._store(tmp_path)
-        self._add_job(store, "dead", 999999999)
+        self._add_job(store, "100000000000000002", 999999999)
         assert store.mark_interrupted() == 1
         d = store.snapshot_jobs()[0]
         assert d["status"] == "failed"
@@ -129,8 +129,8 @@ class TestStorePid:
 
     def test_episode_segments_counted(self, tmp_path):
         store = self._store(tmp_path)
-        self._add_job(store, "j1", 999999999)
-        store.save_segments("j1", "E1", [
+        self._add_job(store, "100000000000000003", 999999999)
+        store.save_segments("100000000000000003", "E1", [
             {"start": 1.0, "end": 2.0, "text": "a"},
             {"start": 3.0, "end": 4.0, "text": "b"},
         ])

@@ -260,7 +260,7 @@ class TestJobManagerPersistence:
 
     def _make_job(self, **kw) -> Job:
         return Job(
-            id="abc123",
+            id="123456789012345678",
             directory=kw.get("directory", Path("/v")),
             out_dir=Path("/out"),
             videos=[],
@@ -283,7 +283,7 @@ class TestJobManagerPersistence:
         assert p.exists()
 
         m2 = JobManager(db_path=p)
-        loaded = m2.get("abc123")
+        loaded = m2.get("123456789012345678")
         assert loaded is not None
         assert loaded.status == JobStatus.DONE
         assert loaded.created_at == 1000.0
@@ -303,14 +303,14 @@ class TestJobManagerPersistence:
         m1._save_job(job)
 
         m2 = JobManager(db_path=p)
-        loaded = m2.get("abc123")
+        loaded = m2.get("123456789012345678")
         assert loaded.status == JobStatus.FAILED
         assert loaded.error
         assert loaded.episodes["E01"].status == JobStatus.FAILED
 
     def _job_with_eps(self, m, names):
         job = self._make_job()
-        job.id = "j1"
+        job.id = "111111111111111111"
         job.episodes = {
             n: EpisodeState(name=n, status=JobStatus.RUNNING)
             for n in names
@@ -323,57 +323,58 @@ class TestJobManagerPersistence:
         p = tmp_path / "web.db"
         m1 = JobManager(db_path=p)
         self._job_with_eps(m1, ["E01"])
-        m1._save_segments("j1", "E01", [
+        m1._save_segments("111111111111111111", "E01", [
             {"start": 1.0, "end": 2.0, "text": "hello"},
             {"start": 3.0, "end": 4.0, "text": "world"},
         ])
         # 同一个时间点重复写入应覆盖而非报错
-        m1._save_segments("j1", "E01", [
+        m1._save_segments("111111111111111111", "E01", [
             {"start": 3.0, "end": 4.5, "text": "world!"},
         ])
 
         m2 = JobManager(db_path=p)
-        segs = m2.segments("j1", "E01")
+        segs = m2.segments("111111111111111111", "E01")
         assert [s["text"] for s in segs] == ["hello", "world!"]
         assert segs[1]["end"] == 4.5
-        assert m2.segments("j1", "OTHER") == []
+        assert m2.segments("111111111111111111", "OTHER") == []
 
     def test_segments_isolated_per_episode(self, tmp_path):
         m = JobManager(db_path=tmp_path / "web.db")
         self._job_with_eps(m, ["E01", "E02"])
-        m._save_segments("j1", "E01", [
+        m._save_segments("111111111111111111", "E01", [
             {"start": 5.0, "end": 6.0, "text": "a"},
         ])
-        m._save_segments("j1", "E02", [
+        m._save_segments("111111111111111111", "E02", [
             {"start": 5.0, "end": 6.0, "text": "b"},
         ])
-        assert m.segments("j1", "E01")[0]["text"] == "a"
-        assert m.segments("j1", "E02")[0]["text"] == "b"
+        assert m.segments("111111111111111111", "E01")[0]["text"] == "a"
+        assert m.segments("111111111111111111", "E02")[0]["text"] == "b"
 
-    def test_segments_reference_episode_key(self, tmp_path):
+    def test_segments_reference_episode_id(self, tmp_path):
         """segments 只存 episode_id，不重复存长视频名。"""
         import sqlite3
 
         p = tmp_path / "web.db"
         m = JobManager(db_path=p)
         self._job_with_eps(m, ["A.Very.Long.Video.Name.S01E01"])
-        m._save_segments("j1", "A.Very.Long.Video.Name.S01E01", [
+        m._save_segments("111111111111111111", "A.Very.Long.Video.Name.S01E01", [
             {"start": 1.0, "end": 2.0, "text": "x"},
         ])
         db = sqlite3.connect(str(p))
         cols = [r[1] for r in db.execute("PRAGMA table_info(segments)")]
         row = db.execute(
-            "SELECT episode_key FROM segments"
+            "SELECT episode_id, typeof(episode_id) AS t FROM segments"
         ).fetchone()
         ep = db.execute(
-            "SELECT episode_key FROM episodes"
+            "SELECT episode_id FROM episodes"
         ).fetchone()
         db.close()
         # 只存业务 key，不重复存长视频名
         assert "episode" not in cols and "job_id" not in cols
         assert row[0] == ep[0]
-        # 雪花 ID 是长整数，按字符串保存
-        assert isinstance(row[0], str) and row[0].isdigit()
+        # 库内为 64 位整数（SQLite INTEGER），API 层再转字符串
+        assert row[1] == "integer"
+        assert isinstance(row[0], int) and 2**53 < row[0] < 2**63
 
     def test_schema_created(self, tmp_path):
         import sqlite3

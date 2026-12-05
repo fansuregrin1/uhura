@@ -8,8 +8,15 @@
     episodes  任务下每一集的状态与进度
     segments  ASR 实时输出的每一条字幕（用于回放）
 
-只存基本类型，不涉及 ORM。写入由执行任务的进程/线程串行调用，
-读取接口各自使用短连接。
+约定：
+
+    - 每张表都有自增 ``id`` 作物理主键
+    - 业务 key 为雪花 ID，存为 SQLite INTEGER（64 位有符号）
+    - 表间关联使用业务 key：episodes.job_id、segments.episode_id
+    - 对外（dict / JSON / URL）一律用字符串表示业务 key，
+      因为 64 位整数超出 JavaScript 安全整数范围
+
+写入由执行任务的进程/线程串行调用，读取接口各自使用短连接。
 """
 from __future__ import annotations
 
@@ -20,12 +27,12 @@ import time
 from pathlib import Path
 
 SCHEMA = """
--- 约定：每张表都有自增 id 作主键，另有业务 key（雪花 ID，
--- 以字符串保存）。表间关联一律使用业务 key。
+-- 所有表都有自增 id 作物理主键；业务 key 为雪花 ID（INTEGER）。
+-- 表间关联一律使用业务 key。
 
 CREATE TABLE IF NOT EXISTS jobs (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    job_key       TEXT NOT NULL UNIQUE,   -- 业务 key
+    job_id        INTEGER NOT NULL UNIQUE,   -- 雪花 ID
     directory     TEXT NOT NULL,
     out_dir       TEXT NOT NULL,
     status        TEXT NOT NULL,
@@ -38,26 +45,26 @@ CREATE TABLE IF NOT EXISTS jobs (
 
 CREATE TABLE IF NOT EXISTS episodes (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    episode_key   TEXT NOT NULL UNIQUE,   -- 业务 key
-    job_key       TEXT NOT NULL REFERENCES jobs(job_key),
-    name          TEXT NOT NULL,          -- 集名（视频文件名）
+    episode_id    INTEGER NOT NULL UNIQUE,   -- 雪花 ID
+    job_id        INTEGER NOT NULL REFERENCES jobs(job_id),
+    name          TEXT NOT NULL,             -- 集名（视频文件名）
     status        TEXT NOT NULL,
     stage         TEXT NOT NULL DEFAULT 'idle',
     percent       INTEGER NOT NULL DEFAULT 0,
     error         TEXT NOT NULL DEFAULT '',
-    UNIQUE (job_key, name)
+    UNIQUE (job_id, name)
 );
 
-CREATE INDEX IF NOT EXISTS idx_episodes_job ON episodes(job_key);
+CREATE INDEX IF NOT EXISTS idx_episodes_job ON episodes(job_id);
 
 -- 字幕只引用单集业务 key，避免每行都重复存一长串视频名
 CREATE TABLE IF NOT EXISTS segments (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    episode_key   TEXT NOT NULL REFERENCES episodes(episode_key),
+    episode_id    INTEGER NOT NULL REFERENCES episodes(episode_id),
     start         REAL NOT NULL,
     end           REAL NOT NULL,
     text          TEXT NOT NULL,
-    UNIQUE (episode_key, start)
+    UNIQUE (episode_id, start)
 );
 """
 
@@ -73,6 +80,16 @@ def _alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def to_key(value: str | int) -> int:
+    """字符串业务 key → 入库用的 64 位整数。"""
+    return int(value)
+
+
+def from_key(value: int | str) -> str:
+    """出库的 64 位整数 → 字符串业务 key。"""
+    return str(value)
 
 
 class JobStore:
@@ -100,12 +117,10 @@ class JobStore:
     def _migrate(self) -> None:
         """检查表结构，旧版本数据库直接报错提示重建。"""
         assert self._db is not None
-        job_cols = {
-            r["name"]
-            for r in self._db.execute("PRAGMA table_info(jobs)")
-        }
-        # 结构变更较频繁，业务 key 统一为 job_key / episode_key
-        if job_cols and "job_key" not in job_cols:
+        rows = self._db.execute("PRAGMA table_info(jobs)").fetchall()
+        cols = {r["name"]: r["type"] for r in rows}
+        # 业务 key 由 job_key(TEXT) 改为 job_id(INTEGER)
+        if cols and cols.get("job_id", "").upper() != "INTEGER":
             raise RuntimeError(
                 f"数据库结构已更新，请删除后重试: {self.path}\n"
                 "（删除后历史任务记录会丢失）"
@@ -135,25 +150,25 @@ class JobStore:
         if not rows:
             return []
         ep_rows = self.db.execute(
-            "SELECT * FROM episodes ORDER BY rowid"
+            "SELECT * FROM episodes ORDER BY id"
         ).fetchall()
         # 字幕条数直接统计 segments 表，保持与实际数据一致
-        counts: dict[str, int] = {
-            r["episode_key"]: r["n"]
+        counts: dict[int, int] = {
+            r["episode_id"]: r["n"]
             for r in self.db.execute(
-                "SELECT episode_key, COUNT(*) AS n FROM segments "
-                "GROUP BY episode_key"
+                "SELECT episode_id, COUNT(*) AS n FROM segments "
+                "GROUP BY episode_id"
             )
         }
-        by_job: dict[str, list[dict]] = {}
+        by_job: dict[int, list[dict]] = {}
         for r in ep_rows:
             ep = _episode_from_row(r)
-            ep["segments"] = counts.get(r["episode_key"], 0)
-            by_job.setdefault(r["job_key"], []).append(ep)
+            ep["segments"] = counts.get(r["episode_id"], 0)
+            by_job.setdefault(r["job_id"], []).append(ep)
         out = []
         for r in rows:
             job = _job_from_row(r)
-            job["episodes"] = by_job.get(r["job_key"], [])
+            job["episodes"] = by_job.get(r["job_id"], [])
             job["total"] = len(job["episodes"])
             job["done"] = sum(
                 1
@@ -170,10 +185,10 @@ class JobStore:
             db.execute(
                 """
                 INSERT INTO jobs
-                    (job_key, directory, out_dir, status, created_at,
+                    (job_id, directory, out_dir, status, created_at,
                      cancelled, error, options)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(job_key) DO UPDATE SET
+                ON CONFLICT(job_id) DO UPDATE SET
                     directory=excluded.directory,
                     out_dir=excluded.out_dir,
                     status=excluded.status,
@@ -182,7 +197,7 @@ class JobStore:
                     options=excluded.options
                 """,
                 (
-                    job["id"],
+                    to_key(job["id"]),
                     job["directory"],
                     job["out_dir"],
                     job["status"],
@@ -197,10 +212,10 @@ class JobStore:
             db.executemany(
                 """
                 INSERT INTO episodes
-                    (episode_key, job_key, name, status, stage,
+                    (episode_id, job_id, name, status, stage,
                      percent, error)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(episode_key) DO UPDATE SET
+                ON CONFLICT(episode_id) DO UPDATE SET
                     status=excluded.status,
                     stage=excluded.stage,
                     percent=excluded.percent,
@@ -208,8 +223,8 @@ class JobStore:
                 """,
                 [
                     (
-                        e["id"],
-                        job["id"],
+                        to_key(e["id"]),
+                        to_key(job["id"]),
                         e["name"],
                         e["status"],
                         e.get("stage", "idle"),
@@ -231,12 +246,10 @@ class JobStore:
         """
         db = self.db
         rows = db.execute(
-            "SELECT job_key, pid FROM jobs WHERE status IN "
+            "SELECT job_id, pid FROM jobs WHERE status IN "
             "('pending', 'running')"
         ).fetchall()
-        stale = [
-            r["job_key"] for r in rows if not _alive(r["pid"])
-        ]
+        stale = [r["job_id"] for r in rows if not _alive(r["pid"])]
         if not stale:
             return 0
         marks = ",".join("?" * len(stale))
@@ -245,7 +258,7 @@ class JobStore:
                 f"""
                 UPDATE jobs SET status='failed',
                     error='任务进程已退出'
-                WHERE job_key IN ({marks})
+                WHERE job_id IN ({marks})
                 """,
                 stale,
             )
@@ -253,7 +266,7 @@ class JobStore:
                 f"""
                 UPDATE episodes SET status='failed', stage='failed',
                     error='任务进程已退出'
-                WHERE job_key IN ({marks})
+                WHERE job_id IN ({marks})
                   AND status IN ('pending', 'running')
                 """,
                 stale,
@@ -264,20 +277,20 @@ class JobStore:
         """记录提交该任务的进程号。"""
         with self.db:
             self.db.execute(
-                "UPDATE jobs SET pid = ? WHERE job_key = ?",
-                (pid, job_id),
+                "UPDATE jobs SET pid = ? WHERE job_id = ?",
+                (pid, to_key(job_id)),
             )
 
     # ---------- segments ----------
 
-    def _episode_key(self, job_key: str, episode: str) -> str | None:
+    def _episode_id(self, job_id: str, episode: str) -> int | None:
         """按任务业务 key 与单集名查单集业务 key。"""
         row = self.db.execute(
-            "SELECT episode_key FROM episodes "
-            "WHERE job_key = ? AND name = ?",
-            (job_key, episode),
+            "SELECT episode_id FROM episodes "
+            "WHERE job_id = ? AND name = ?",
+            (to_key(job_id), episode),
         ).fetchone()
-        return row["episode_key"] if row is not None else None
+        return row["episode_id"] if row is not None else None
 
     def save_segments(
         self, job_id: str, episode: str, segs: list[dict]
@@ -285,21 +298,21 @@ class JobStore:
         """批量写入字幕（同一时间点覆盖）。"""
         if not segs:
             return
-        ep_key = self._episode_key(job_id, episode)
-        if ep_key is None:
+        ep_id = self._episode_id(job_id, episode)
+        if ep_id is None:
             return
         db = self.db
         with db:
             db.executemany(
                 """
-                INSERT INTO segments (episode_key, start, end, text)
+                INSERT INTO segments (episode_id, start, end, text)
                 VALUES (?, ?, ?, ?)
-                ON CONFLICT(episode_key, start) DO UPDATE SET
+                ON CONFLICT(episode_id, start) DO UPDATE SET
                     end=excluded.end, text=excluded.text
                 """,
                 [
                     (
-                        ep_key,
+                        ep_id,
                         float(s["start"]),
                         float(s["end"]),
                         s["text"],
@@ -310,16 +323,16 @@ class JobStore:
 
     def load_segments(self, job_id: str, episode: str) -> list[dict]:
         """读回某一集的字幕，按时间排序。"""
-        ep_key = self._episode_key(job_id, episode)
-        if ep_key is None:
+        ep_id = self._episode_id(job_id, episode)
+        if ep_id is None:
             return []
         rows = self.db.execute(
             """
             SELECT start, end, text FROM segments
-            WHERE episode_key = ?
+            WHERE episode_id = ?
             ORDER BY start
             """,
-            (ep_key,),
+            (ep_id,),
         ).fetchall()
         return [
             {"start": r["start"], "end": r["end"], "text": r["text"]}
@@ -332,11 +345,11 @@ class JobStore:
             """
             SELECT e.name AS name, COUNT(s.id) AS n
             FROM episodes e
-            LEFT JOIN segments s ON s.episode_key = e.episode_key
-            WHERE e.job_key = ?
-            GROUP BY e.episode_key
+            LEFT JOIN segments s ON s.episode_id = e.episode_id
+            WHERE e.job_id = ?
+            GROUP BY e.episode_id
             """,
-            (job_id,),
+            (to_key(job_id),),
         ).fetchall()
         return {r["name"]: r["n"] for r in rows}
 
@@ -350,7 +363,7 @@ def _job_from_row(r: sqlite3.Row) -> dict:
     except (json.JSONDecodeError, IndexError):
         options = {}
     return {
-        "id": r["job_key"],
+        "id": from_key(r["job_id"]),
         "directory": r["directory"],
         "out_dir": r["out_dir"],
         "status": r["status"],
@@ -364,8 +377,8 @@ def _job_from_row(r: sqlite3.Row) -> dict:
 
 def _episode_from_row(r: sqlite3.Row) -> dict:
     return {
-        "id": r["episode_key"],
-        "job_id": r["job_key"],
+        "id": from_key(r["episode_id"]),
+        "job_id": from_key(r["job_id"]),
         "name": r["name"],
         "status": r["status"],
         "stage": r["stage"],
