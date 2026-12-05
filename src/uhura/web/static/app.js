@@ -390,20 +390,19 @@ async function cancelJob() {
 
 // ---------- 高级选项 ----------
 
-/** 给 select 填选项；保留一个空值表示“沿用配置文件”。 */
-function fillSelect(sel, values, emptyLabel, current) {
+/** 给 select 填选项；默认选中配置文件里的值。 */
+function fillSelect(sel, values, fallback, current) {
   sel.innerHTML = "";
-  const empty = document.createElement("option");
-  empty.value = "";
-  empty.textContent = emptyLabel;
-  sel.appendChild(empty);
-  for (const v of values) {
+  const list = [...values];
+  // 配置里的值不在候选里（比如自定义模型）也要能选中
+  if (current && !list.includes(current)) list.unshift(current);
+  for (const v of list) {
     const o = document.createElement("option");
     o.value = v;
     o.textContent = v;
     sel.appendChild(o);
   }
-  sel.value = current || "";
+  sel.value = current || fallback || list[0] || "";
 }
 
 function fillDatalist(id, values) {
@@ -420,16 +419,19 @@ function fillDatalist(id, values) {
 function fillOptionsForm(opts) {
   const d = opts.defaults;
   fillSelect($("#opt-asr-backend"), opts.asr_backends,
-    "沿用配置", d.asr_backend);
+    d.asr_backend, d.asr_backend);
   fillSelect($("#opt-translator-backend"), opts.translator_backends,
-    "沿用配置", d.translator_backend);
-  const gl = ["", ...opts.glossaries];
+    d.translator_backend, d.translator_backend);
+  // 术语表额外提供“不使用”这一项
   $("#opt-glossary").innerHTML = "";
-  for (const g of gl) {
+  const none = document.createElement("option");
+  none.value = "";
+  none.textContent = "不使用术语表";
+  $("#opt-glossary").appendChild(none);
+  for (const g of opts.glossaries) {
     const o = document.createElement("option");
     o.value = g;
-    o.textContent = g === "" ? (d.glossary ? "不使用术语表" : "沿用配置")
-                              : g;
+    o.textContent = g;
     $("#opt-glossary").appendChild(o);
   }
   $("#opt-glossary").value = d.glossary || "";
@@ -468,6 +470,9 @@ function collectOptions() {
       if (v !== d[key]) out[key] = v;
     } else if (key === "force") {
       if (v) out.force = true;
+    } else if (key === "glossary") {
+      // 术语表空值有意义（不使用），需要显式传过去
+      if (v !== (d.glossary || "")) out.glossary = v;
     } else if (v !== "" && v !== (d[key] || "")) {
       out[key] = v;
     }
