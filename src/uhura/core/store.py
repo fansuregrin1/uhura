@@ -33,28 +33,26 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 
 CREATE TABLE IF NOT EXISTS episodes (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id        TEXT NOT NULL,
     name          TEXT NOT NULL,
     status        TEXT NOT NULL,
     stage         TEXT NOT NULL DEFAULT 'idle',
     percent       INTEGER NOT NULL DEFAULT 0,
     error         TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (job_id, name)
+    UNIQUE (job_id, name)
 );
 
 CREATE INDEX IF NOT EXISTS idx_episodes_job ON episodes(job_id);
 
+-- 字幕只引用 episodes.id，避免每行都重复存一长串视频名
 CREATE TABLE IF NOT EXISTS segments (
-    job_id        TEXT NOT NULL,
-    episode       TEXT NOT NULL,
+    episode_id    INTEGER NOT NULL,
     start         REAL NOT NULL,
     end           REAL NOT NULL,
     text          TEXT NOT NULL,
-    PRIMARY KEY (job_id, episode, start)
+    PRIMARY KEY (episode_id, start)
 );
-
-CREATE INDEX IF NOT EXISTS idx_segments_episode
-    ON segments(job_id, episode, start);
 """
 
 
@@ -94,21 +92,16 @@ class JobStore:
         self._db.commit()
 
     def _migrate(self) -> None:
-        """给旧库补上后来新增的列。"""
+        """检查表结构，旧版本数据库直接报错提示重建。"""
         assert self._db is not None
-        cols = {
+        seg_cols = {
             r["name"]
-            for r in self._db.execute("PRAGMA table_info(jobs)")
+            for r in self._db.execute("PRAGMA table_info(segments)")
         }
-        if "options" not in cols:
-            self._db.execute(
-                "ALTER TABLE jobs ADD COLUMN options TEXT NOT NULL "
-                "DEFAULT '{}'"
-            )
-        if "pid" not in cols:
-            self._db.execute(
-                "ALTER TABLE jobs ADD COLUMN pid INTEGER NOT NULL "
-                "DEFAULT 0"
+        if seg_cols and "episode_id" not in seg_cols:
+            raise RuntimeError(
+                f"数据库结构已更新，请删除后重试: {self.path}\n"
+                "（删除后历史任务记录会丢失）"
             )
 
     @property
@@ -138,17 +131,17 @@ class JobStore:
             "SELECT * FROM episodes ORDER BY rowid"
         ).fetchall()
         # 字幕条数直接统计 segments 表，保持与实际数据一致
-        counts: dict[tuple[str, str], int] = {
-            (r["job_id"], r["episode"]): r["n"]
+        counts: dict[int, int] = {
+            r["episode_id"]: r["n"]
             for r in self.db.execute(
-                "SELECT job_id, episode, COUNT(*) AS n FROM segments "
-                "GROUP BY job_id, episode"
+                "SELECT episode_id, COUNT(*) AS n FROM segments "
+                "GROUP BY episode_id"
             )
         }
         by_job: dict[str, list[dict]] = {}
         for r in ep_rows:
             ep = _episode_from_row(r)
-            ep["segments"] = counts.get((r["job_id"], r["name"]), 0)
+            ep["segments"] = counts.get(r["id"], 0)
             by_job.setdefault(r["job_id"], []).append(ep)
         out = []
         for r in rows:
@@ -217,6 +210,14 @@ class JobStore:
                     for e in job.get("episodes", [])
                 ],
             )
+            # 回填自增 id，后续字幕写入按 id 关联
+            for e in job.get("episodes", []):
+                row = db.execute(
+                    "SELECT id FROM episodes WHERE job_id = ? AND name = ?",
+                    (job["id"], e["name"]),
+                ).fetchone()
+                if row is not None:
+                    e["id"] = row["id"]
 
     def mark_interrupted(self) -> int:
         """把所属进程已退出的未完成任务标记为失败。
@@ -265,25 +266,35 @@ class JobStore:
 
     # ---------- segments ----------
 
+    def _episode_id(self, job_id: str, episode: str) -> int | None:
+        """按任务与单集名查自增 id。"""
+        row = self.db.execute(
+            "SELECT id FROM episodes WHERE job_id = ? AND name = ?",
+            (job_id, episode),
+        ).fetchone()
+        return row["id"] if row is not None else None
+
     def save_segments(
         self, job_id: str, episode: str, segs: list[dict]
     ) -> None:
         """批量写入字幕（同一时间点覆盖）。"""
         if not segs:
             return
+        ep_id = self._episode_id(job_id, episode)
+        if ep_id is None:
+            return
         db = self.db
         with db:
             db.executemany(
                 """
-                INSERT INTO segments (job_id, episode, start, end, text)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(job_id, episode, start) DO UPDATE SET
+                INSERT INTO segments (episode_id, start, end, text)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(episode_id, start) DO UPDATE SET
                     end=excluded.end, text=excluded.text
                 """,
                 [
                     (
-                        job_id,
-                        episode,
+                        ep_id,
                         float(s["start"]),
                         float(s["end"]),
                         s["text"],
@@ -294,13 +305,16 @@ class JobStore:
 
     def load_segments(self, job_id: str, episode: str) -> list[dict]:
         """读回某一集的字幕，按时间排序。"""
+        ep_id = self._episode_id(job_id, episode)
+        if ep_id is None:
+            return []
         rows = self.db.execute(
             """
             SELECT start, end, text FROM segments
-            WHERE job_id = ? AND episode = ?
+            WHERE episode_id = ?
             ORDER BY start
             """,
-            (job_id, episode),
+            (ep_id,),
         ).fetchall()
         return [
             {"start": r["start"], "end": r["end"], "text": r["text"]}
@@ -308,15 +322,18 @@ class JobStore:
         ]
 
     def segment_counts(self, job_id: str) -> dict[str, int]:
-        """某一任务下每集已存储的字幕条数。"""
+        """某一任务下每集已存储的字幕条数（键为单集名）。"""
         rows = self.db.execute(
             """
-            SELECT episode, COUNT(*) AS n FROM segments
-            WHERE job_id = ? GROUP BY episode
+            SELECT e.name AS name, COUNT(s.start) AS n
+            FROM episodes e
+            JOIN segments s ON s.episode_id = e.id
+            WHERE e.job_id = ?
+            GROUP BY e.id
             """,
             (job_id,),
         ).fetchall()
-        return {r["episode"]: r["n"] for r in rows}
+        return {r["name"]: r["n"] for r in rows}
 
 
 # ---------------- 行 → dict ----------------
@@ -342,6 +359,7 @@ def _job_from_row(r: sqlite3.Row) -> dict:
 
 def _episode_from_row(r: sqlite3.Row) -> dict:
     return {
+        "id": r["id"],
         "job_id": r["job_id"],
         "name": r["name"],
         "status": r["status"],

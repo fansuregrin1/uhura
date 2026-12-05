@@ -308,9 +308,21 @@ class TestJobManagerPersistence:
         assert loaded.error
         assert loaded.episodes["E01"].status == JobStatus.FAILED
 
+    def _job_with_eps(self, m, names):
+        job = self._make_job()
+        job.id = "j1"
+        job.episodes = {
+            n: EpisodeState(name=n, status=JobStatus.RUNNING)
+            for n in names
+        }
+        m._jobs[job.id] = job
+        m._save_job(job)
+        return job
+
     def test_segments_roundtrip(self, tmp_path):
         p = tmp_path / "web.db"
         m1 = JobManager(db_path=p)
+        self._job_with_eps(m1, ["E01"])
         m1._save_segments("j1", "E01", [
             {"start": 1.0, "end": 2.0, "text": "hello"},
             {"start": 3.0, "end": 4.0, "text": "world"},
@@ -328,6 +340,7 @@ class TestJobManagerPersistence:
 
     def test_segments_isolated_per_episode(self, tmp_path):
         m = JobManager(db_path=tmp_path / "web.db")
+        self._job_with_eps(m, ["E01", "E02"])
         m._save_segments("j1", "E01", [
             {"start": 5.0, "end": 6.0, "text": "a"},
         ])
@@ -336,6 +349,25 @@ class TestJobManagerPersistence:
         ])
         assert m.segments("j1", "E01")[0]["text"] == "a"
         assert m.segments("j1", "E02")[0]["text"] == "b"
+
+    def test_segments_reference_episode_id(self, tmp_path):
+        """segments 只存 episode_id，不重复存长视频名。"""
+        import sqlite3
+
+        p = tmp_path / "web.db"
+        m = JobManager(db_path=p)
+        self._job_with_eps(m, ["A.Very.Long.Video.Name.S01E01"])
+        m._save_segments("j1", "A.Very.Long.Video.Name.S01E01", [
+            {"start": 1.0, "end": 2.0, "text": "x"},
+        ])
+        db = sqlite3.connect(str(p))
+        cols = [r[1] for r in db.execute("PRAGMA table_info(segments)")]
+        row = db.execute(
+            "SELECT episode_id FROM segments"
+        ).fetchone()
+        db.close()
+        assert "episode" not in cols and "job_id" not in cols
+        assert isinstance(row[0], int)
 
     def test_schema_created(self, tmp_path):
         import sqlite3
@@ -476,39 +508,29 @@ class TestBuildConfig:
         assert cfg.asr.model == base.asr.model
 
 
-class TestSchemaMigration:
-    """旧库缺少 options 列时自动补列。"""
+class TestSchemaGuard:
+    """旧版本表结构应明确报错，而不是静默出错。"""
 
-    def test_adds_options_column(self, tmp_path):
+    def test_old_segments_schema_rejected(self, tmp_path):
         import sqlite3
+
+        import pytest
 
         p = tmp_path / "old.db"
         db = sqlite3.connect(str(p))
         db.execute("""
-            CREATE TABLE jobs (
-                id TEXT PRIMARY KEY, directory TEXT NOT NULL,
-                out_dir TEXT NOT NULL, status TEXT NOT NULL,
-                created_at REAL NOT NULL,
-                cancelled INTEGER NOT NULL DEFAULT 0,
-                error TEXT NOT NULL DEFAULT ''
+            CREATE TABLE segments (
+                job_id TEXT NOT NULL, episode TEXT NOT NULL,
+                start REAL NOT NULL, end REAL NOT NULL,
+                text TEXT NOT NULL,
+                PRIMARY KEY (job_id, episode, start)
             )
         """)
-        db.execute(
-            "INSERT INTO jobs VALUES "
-            "('j1', '/v', '/o', 'done', 1.0, 0, '')"
-        )
         db.commit()
         db.close()
 
-        m = JobManager(db_path=p)
-        job = m.get("j1")
-        assert job is not None
-        assert job.options == {}
-
-        db = sqlite3.connect(str(p))
-        cols = {r[1] for r in db.execute("PRAGMA table_info(jobs)")}
-        db.close()
-        assert "options" in cols
+        with pytest.raises(RuntimeError, match="删除"):
+            JobManager(db_path=p)
 
 
 class TestSegmentAPI:
