@@ -6,7 +6,7 @@
 """
 import pytest
 
-from uhura.naming import is_language_code, subtitle_name
+from uhura.jellyfin import is_language_code, subtitle_name
 
 
 class TestIsLanguageCode:

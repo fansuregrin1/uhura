@@ -228,7 +228,7 @@ src/uhura/
 │   ├── types.py            Segment / Cue / Transcript
 │   ├── subtitle.py         SRT 读写
 │   ├── registry.py         插件注册表
-│   ├── naming.py           产物命名与断点判断
+│   ├── naming.py           产物命名与断点判断（xxx.transcript.en.srt）
 │   ├── video.py            视频收集
 │   ├── pipeline.py         单集处理（ASR/翻译/渲染）
 │   ├── task.py             任务模型与执行（CLI/Web 共用）
@@ -240,7 +240,7 @@ src/uhura/
 ├── validate.py             译文校验（术语、漏译）
 ├── glossary.py             术语表加载
 ├── config.py               TOML 配置
-├── naming.py               Jellyfin 字幕命名
+├── jellyfin.py             Jellyfin 外部字幕命名（视频名.语言.srt）
 ├── suspect.py              可疑片段检测
 ├── fixes.py                人工修正补丁
 ├── web/                    Web UI（可选依赖）
