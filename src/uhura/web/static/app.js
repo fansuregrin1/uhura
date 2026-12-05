@@ -405,16 +405,6 @@ function fillSelect(sel, values, fallback, current) {
   sel.value = current || fallback || list[0] || "";
 }
 
-function fillDatalist(id, values) {
-  const dl = $(`#${id}`);
-  dl.innerHTML = "";
-  for (const v of values) {
-    const o = document.createElement("option");
-    o.value = v;
-    dl.appendChild(o);
-  }
-}
-
 /** 用配置文件里的默认值填充高级选项表单。 */
 function fillOptionsForm(opts) {
   const d = opts.defaults;
@@ -436,19 +426,19 @@ function fillOptionsForm(opts) {
   }
   $("#opt-glossary").value = d.glossary || "";
 
-  $("#opt-asr-model").value = d.asr_model || "";
-  $("#opt-language").value = d.language || "";
-  $("#opt-translator-model").value = d.translator_model || "";
-  $("#opt-target").value = d.target || "";
+  fillSelect($("#opt-asr-model"), opts.asr_models,
+    d.asr_model, d.asr_model);
+  fillSelect($("#opt-language"), opts.languages,
+    d.language, d.language);
+  fillSelect($("#opt-translator-model"), opts.translator_models,
+    d.translator_model, d.translator_model);
+  fillSelect($("#opt-target"), opts.targets, d.target, d.target);
+
   $("#opt-batch-size").value = d.batch_size ?? "";
   $("#opt-srt").checked = !!d.render_srt;
   $("#opt-ass").checked = !!d.render_ass;
   $("#opt-force").checked = false;
 
-  fillDatalist("dl-asr-models", opts.asr_models);
-  fillDatalist("dl-languages", opts.languages);
-  fillDatalist("dl-translator-models", opts.translator_models);
-  fillDatalist("dl-targets", opts.targets);
   updateOptionSummary();
 }
 

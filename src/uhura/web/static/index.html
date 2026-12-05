@@ -82,18 +82,16 @@
             </label>
             <label class="field">
               <span>ASR 模型</span>
-              <input id="opt-asr-model" type="text" list="dl-asr-models"
-                     placeholder="留空沿用配置">
-              <datalist id="dl-asr-models"></datalist>
+              <span class="select-wrap">
+                <select id="opt-asr-model"></select>
+              </span>
             </label>
 
             <label class="field">
               <span>源语言</span>
               <span class="select-wrap">
-                <input id="opt-language" type="text" list="dl-languages"
-                       placeholder="如 en" autocomplete="off">
+                <select id="opt-language"></select>
               </span>
-              <datalist id="dl-languages"></datalist>
             </label>
             <label class="field">
               <span>术语表</span>
@@ -110,18 +108,16 @@
             </label>
             <label class="field">
               <span>翻译模型</span>
-              <input id="opt-translator-model" type="text"
-                     list="dl-translator-models" placeholder="留空沿用配置">
-              <datalist id="dl-translator-models"></datalist>
+              <span class="select-wrap">
+                <select id="opt-translator-model"></select>
+              </span>
             </label>
 
             <label class="field">
               <span>目标语言</span>
               <span class="select-wrap">
-                <input id="opt-target" type="text" list="dl-targets"
-                       placeholder="如 zh-Hans" autocomplete="off">
+                <select id="opt-target"></select>
               </span>
-              <datalist id="dl-targets"></datalist>
             </label>
             <label class="field">
               <span>每批翻译条数</span>

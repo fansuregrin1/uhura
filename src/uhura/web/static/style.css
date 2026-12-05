@@ -443,11 +443,6 @@ input[type="text"]:focus {
   cursor: pointer;
 }
 
-/* 可输入的候选框（语言等）：与下拉保持同样的箭头和留白 */
-.select-wrap input {
-  padding-right: 28px;
-}
-
 .field select:hover,
 .field input:hover {
   border-color: var(--border-strong);
