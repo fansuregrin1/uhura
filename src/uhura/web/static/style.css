@@ -51,6 +51,18 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 深色主题下浏览器默认选中色对比度不足，显式指定 */
+::selection {
+  background: rgba(108, 140, 255, 0.45);
+  color: #fff;
+}
+
+/* 输入框选中时用更实的底色，保证文字可读 */
+input::selection {
+  background: var(--primary);
+  color: #fff;
+}
+
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
