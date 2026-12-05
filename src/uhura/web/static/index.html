@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>uhura</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236c8cff' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 12a8 8 0 0 1 16 0'/%3E%3Cpath d='M8 12a4 4 0 0 1 8 0'/%3E%3Cpath d='M12 12v8'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 12a8 8 0 0 1 16 0"/>
+          <path d="M8 12a4 4 0 0 1 8 0"/>
+          <path d="M12 12v8"/>
+          <circle cx="12" cy="20" r="1.5" fill="currentColor" stroke="none"/>
+        </svg>
+      </span>
+      <div class="brand-text">
+        <h1>uhura</h1>
+        <span class="subtitle">视频字幕生成工具</span>
+      </div>
+    </div>
+    <span id="conn-status" class="status offline">
+      <span class="dot"></span>未连接
+    </span>
+  </header>
+
+  <main>
+    <!-- 左侧：任务列表 -->
+    <aside class="sidebar">
+      <h2>任务历史</h2>
+      <ul id="job-list" class="job-list"></ul>
+      <p id="job-empty" class="empty-hint">还没有任务</p>
+    </aside>
+
+    <!-- 右侧：主区域 -->
+    <section class="content">
+      <!-- 新建任务 -->
+      <div class="card">
+        <h2>新建任务</h2>
+        <p class="card-desc">
+          选择一个包含视频的目录，自动生成双语字幕。
+        </p>
+        <div class="form-row">
+          <label for="dir-input">视频来源</label>
+          <div class="input-group">
+            <input id="dir-input" type="text"
+                   placeholder="选择目录（整批）或单个视频文件">
+            <button id="browse-btn" class="btn">浏览</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="out-input">输出目录</label>
+          <div class="input-group">
+            <input id="out-input" type="text"
+                   placeholder="留空则使用项目下的 out/">
+            <button id="browse-out-btn" class="btn">浏览</button>
+          </div>
+        </div>
+        <!-- 高级选项：默认收起 -->
+        <details id="advanced" class="advanced">
+          <summary>
+            <span class="chevron" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="2" stroke-linecap="round"
+                   stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+            </span>
+            高级选项
+            <span id="adv-summary" class="adv-summary"></span>
+          </summary>
+
+          <div class="adv-grid">
+            <label class="field">
+              <span>ASR 后端</span>
+              <span class="select-wrap">
+                <select id="opt-asr-backend"></select>
+              </span>
+            </label>
+            <label class="field">
+              <span>ASR 模型</span>
+              <span class="select-wrap">
+                <select id="opt-asr-model"></select>
+              </span>
+            </label>
+
+            <label class="field">
+              <span>源语言</span>
+              <span class="select-wrap">
+                <select id="opt-language"></select>
+              </span>
+            </label>
+            <label class="field">
+              <span>术语表</span>
+              <span class="select-wrap">
+                <select id="opt-glossary"></select>
+              </span>
+            </label>
+
+            <label class="field">
+              <span>翻译后端</span>
+              <span class="select-wrap">
+                <select id="opt-translator-backend"></select>
+              </span>
+            </label>
+            <label class="field">
+              <span>翻译模型</span>
+              <span class="select-wrap">
+                <select id="opt-translator-model"></select>
+              </span>
+            </label>
+
+            <label class="field">
+              <span>目标语言</span>
+              <span class="select-wrap">
+                <select id="opt-target"></select>
+              </span>
+            </label>
+            <label class="field">
+              <span>每批翻译条数</span>
+              <input id="opt-batch-size" type="number" min="1" max="100"
+                     placeholder="留空沿用配置">
+            </label>
+          </div>
+
+          <div class="adv-toggles">
+            <label class="check"><input id="opt-srt" type="checkbox">
+              生成双语 SRT</label>
+            <label class="check"><input id="opt-ass" type="checkbox">
+              生成 ASS</label>
+            <label class="check danger"><input id="opt-force"
+              type="checkbox"> 强制重做（覆盖已有产物）</label>
+            <button id="adv-reset" class="btn small">恢复配置默认</button>
+          </div>
+        </details>
+
+        <div class="form-row actions">
+          <button id="submit-btn" class="btn primary">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round"
+                 stroke-linejoin="round" aria-hidden="true">
+              <polygon points="6 3 20 12 6 21 6 3"/>
+            </svg>
+            <span class="btn-label">开始处理</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 当前任务详情 -->
+      <div id="job-detail" class="card hidden">
+        <div class="card-head">
+          <h2 id="job-title">未选择任务</h2>
+          <button id="cancel-btn" class="btn danger small">取消任务</button>
+        </div>
+        <div class="job-meta" id="job-meta"></div>
+        <div id="job-options" class="job-options"></div>
+        <ul id="episode-list" class="episode-list"></ul>
+      </div>
+
+      <!-- 实时字幕 -->
+      <div id="console" class="card console hidden">
+        <div class="card-head">
+          <h2>字幕转录</h2>
+          <span class="hint" id="console-ep"></span>
+          <span class="pill" id="console-status"></span>
+        </div>
+        <div id="console-body" class="console-body"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 目录浏览器对话框（可拖动标题栏移动） -->
+  <dialog id="browse-dialog">
+    <div class="dialog-header" id="browse-drag-handle">
+      <h3>选择视频</h3>
+      <div id="browse-mode" class="segmented">
+        <button type="button" data-mode="dir" class="active">整批（目录）</button>
+        <button type="button" data-mode="file">单个/多选文件</button>
+      </div>
+      <button id="browse-up" class="btn small">上一级</button>
+      <button id="browse-close" class="btn icon" aria-label="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+    <div class="dialog-path" id="browse-path"></div>
+    <ul id="browse-list" class="browse-list"></ul>
+    <div class="dialog-footer">
+      <span id="browse-selection" class="browse-selection"></span>
+      <button id="browse-select" class="btn primary">选择此目录</button>
+    </div>
+  </dialog>
+
+  <!-- 浏览列表图标：与按钮一致的线性图标 -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-folder" viewBox="0 0 24 24">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+    </symbol>
+    <symbol id="i-film" viewBox="0 0 24 24">
+      <rect x="2.5" y="4" width="19" height="16" rx="2"/>
+      <path d="M7 4v16M17 4v16M2.5 12h19"/>
+      <path d="M4.5 8h1.5M4.5 16h1.5M18 8h1.5M18 16h1.5"/>
+    </symbol>
+    <symbol id="i-up" viewBox="0 0 24 24">
+      <path d="M12 19V5"/>
+      <path d="m5 12 7-7 7 7"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24">
+      <path d="m20 6-11 11-5-5"/>
+    </symbol>
+  </svg>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

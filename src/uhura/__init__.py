@@ -10,18 +10,19 @@
 各环节通过可插拔后端实现，具体实现在配置文件中指定。
 
 主要模块：
-    uhura.pipeline      命令行入口与流程编排
-    uhura.asr           语音识别后端
-    uhura.translator    翻译后端
-    uhura.renderer      字幕渲染
-    uhura.config        配置加载
+    uhura.cli              命令行入口（transcribe / jobs）
+    uhura.core             与界面无关的公共层
+    uhura.asr              语音识别后端
+    uhura.translator       翻译后端
+    uhura.renderer         字幕渲染
+    uhura.config           配置加载
+    uhura.web              Web UI（可选依赖）
 """
-import importlib
-
 __version__ = "0.1.0"
 
 
 def main() -> None:
-    """包级入口，等价于 `python -m uhura.pipeline`。"""
-    pipeline = importlib.import_module("uhura.pipeline")
-    pipeline.main()
+    """包级入口，等价于 `uhura` 命令。"""
+    from uhura.cli import main as cli_main
+
+    cli_main()

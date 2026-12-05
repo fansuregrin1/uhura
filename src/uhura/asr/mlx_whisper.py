@@ -6,7 +6,11 @@ Apple Silicon 上通过 MLX 框架跑 Whisper，GPU 加速。
 """
 from __future__ import annotations
 
+import contextlib
+import re
+import sys
 from pathlib import Path
+from typing import Callable
 
 from uhura.core.registry import ASR_REGISTRY, register
 from uhura.core.types import Segment, Transcript, Word
@@ -29,6 +33,7 @@ class MlxWhisperBackend:
         post: bool = True,
         verbose: bool = True,
         initial_prompt: str = "",
+        on_segment: Callable[[dict], None] | None = None,
     ):
         """
         Args:
@@ -39,6 +44,8 @@ class MlxWhisperBackend:
             verbose: 是否打印段数统计。
             initial_prompt: 上下文提示，帮助识别专名和标点；
                 空串表示不提供提示。
+            on_segment: 实时段落回调。非 None 时启用 verbose 输出并
+                解析每段，回调 {"start", "end", "text"}。
         """
         self.model = model
         self.word_timestamps = word_timestamps
@@ -46,6 +53,7 @@ class MlxWhisperBackend:
         self.post = post
         self.verbose = verbose
         self.initial_prompt = initial_prompt
+        self.on_segment = on_segment
 
     def transcribe(self, video: Path, language: str = "en") -> Transcript:
         """转写视频音轨。"""
@@ -54,16 +62,24 @@ class MlxWhisperBackend:
         video = Path(video)
         print(f"转写: {video.name}", flush=True)
 
-        result = mlx_whisper.transcribe(
-            str(video),
-            path_or_hf_repo=self.model,
-            language=language,
-            verbose=False,
-            word_timestamps=self.word_timestamps,
-            condition_on_previous_text=False,
-            hallucination_silence_threshold=self.hallucination_threshold,
-            initial_prompt=self.initial_prompt or None,
-        )
+        # 启用实时输出时用 verbose=True，并拦截 stdout 解析段落
+        stream = _SegmentStream(self.on_segment) \
+            if self.on_segment is not None else None
+
+        with contextlib.redirect_stdout(stream) if stream else \
+                contextlib.nullcontext():
+            result = mlx_whisper.transcribe(
+                str(video),
+                path_or_hf_repo=self.model,
+                language=language,
+                verbose=stream is not None,
+                word_timestamps=self.word_timestamps,
+                condition_on_previous_text=False,
+                hallucination_silence_threshold=(
+                    self.hallucination_threshold
+                ),
+                initial_prompt=self.initial_prompt or None,
+            )
 
         segs = _to_segments(result.get("segments", []))
         segment_count = len(segs)
@@ -84,6 +100,49 @@ class MlxWhisperBackend:
             backend=self.name,
             asr_segment_count=segment_count,
         )
+
+
+class _SegmentStream:
+    """拦截 mlx_whisper 的 verbose 输出，解析成结构化段落。
+
+    输出格式：
+        [00:05.240 --> 00:08.600]  Captain's log, stardate 1513.1.
+
+    不匹配的行转回原 stdout，避免丢失其他输出。
+    """
+
+    PATTERN = re.compile(
+        r"\[(\d+):(\d+)\.(\d+) --> (\d+):(\d+)\.(\d+)\]\s*(.+)"
+    )
+
+    def __init__(self, on_segment: Callable[[dict], None]):
+        self.on_segment = on_segment
+        self._buf = ""
+        self._orig = sys.stdout
+
+    def write(self, text: str) -> int:
+        self._buf += text
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            m = self.PATTERN.match(line.strip())
+            if m:
+                g = m.groups()
+                # 格式是 [mm:ss.mmm]，第三组是毫秒
+                start = int(g[0]) * 60 + int(g[1]) + int(g[2]) / 1000
+                end = int(g[3]) * 60 + int(g[4]) + int(g[5]) / 1000
+                self.on_segment({
+                    "start": start,
+                    "end": end,
+                    "text": g[6].strip(),
+                })
+            elif line.strip():
+                # 非段落行透传（如 tqdm 的进度）
+                self._orig.write(line + "\n")
+                self._orig.flush()
+        return len(text)
+
+    def flush(self) -> None:
+        self._orig.flush()
 
 
 def _to_segments(raw_segments: list[dict]) -> list[Segment]:

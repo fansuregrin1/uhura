@@ -6,13 +6,14 @@ import inspect
 import pytest
 
 from uhura import asr, config, glossary, renderer, translator
-from uhura.pipeline import (
+from uhura.core.naming import (
     bilingual_suffix,
     output_paths,
     short_lang,
     transcript_suffix,
     with_sfx,
 )
+from uhura.core.pipeline import process_one
 
 
 class TestGlossaryMerge:
@@ -93,8 +94,6 @@ class TestPipelineFunctionSignatures:
     """流水线对外函数签名。"""
 
     def test_process_one(self):
-        from uhura.pipeline import process_one
-
         sig = inspect.signature(process_one)
         params = list(sig.parameters)
         assert params[:3] == ["video", "out_dir", "cfg"]
@@ -105,13 +104,13 @@ class TestPipelineFunctionSignatures:
         assert list(sig.parameters) == ["base", "cfg"]
 
     def test_already_done(self):
-        from uhura.pipeline import already_done
+        from uhura.core.naming import already_done
 
         sig = inspect.signature(already_done)
         assert list(sig.parameters) == ["base", "cfg"]
 
     def test_missing_outputs(self):
-        from uhura.pipeline import missing_outputs
+        from uhura.core.naming import missing_outputs
 
         sig = inspect.signature(missing_outputs)
         assert list(sig.parameters) == ["base", "cfg"]

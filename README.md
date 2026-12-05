@@ -33,21 +33,89 @@
 
 三个环节通过配置文件或命令行选择后端，互不耦合。
 
+## Web UI
+
+命令行之外还提供浏览器界面，适合不熟悉终端的用户。
+
+```bash
+# 安装 Web 依赖
+uv sync --extra web
+
+# 启动（默认 http://127.0.0.1:20230）
+uv run uhura-web
+
+# 局域网访问
+uv run uhura-web --host 0.0.0.0 --port 20230
+
+# 换端口
+uv run uhura-web --port 8080
+```
+
+界面包含：
+
+- **目录浏览器** — 点选视频目录，无需手输路径
+- **任务队列** — 提交后台任务，实时查看每集进度
+- **实时字幕** — ASR 转写过程中逐句显示识别结果
+- **字幕回放** — 处理完成后点任一集可回看完整识别文本
+- **取消任务** — 当前集跑完后停止后续处理
+- **任务历史** — 任务、单集进度与字幕存入 SQLite
+  （`.uhura-web.db`），重启服务后仍可查看和回放
+
+服务默认只监听 `127.0.0.1`，仅本机可访问。输出目录留空时使用
+项目根目录下的 `out/`。
+
+技术实现：FastAPI + SSE（Server-Sent Events）推送事件。
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/jobs` | 任务列表 |
+| `POST /api/jobs` | 提交任务 |
+| `POST /api/jobs/{id}/cancel` | 取消任务 |
+| `GET /api/stream` | SSE 事件流 |
+| `GET /api/jobs/{id}/episodes/{ep}/segments` | 回放某集字幕 |
+| `GET /api/browse?path=` | 浏览目录 |
+| `GET/PUT /api/config` | 读写配置 |
+
 ## 快速开始
 
 ```bash
 # 转写整季
-uv run uhura "/path/to/Star.Trek.TOS.S01" --out out
+uv run uhura transcribe "/path/to/Star.Trek.TOS.S01" --out out
 
 # 单集
-uv run uhura video.mkv
+uv run uhura transcribe video.mkv
 
 # 换术语表
-uv run uhura video.mkv --glossary tos
+uv run uhura transcribe video.mkv --glossary tos
 
 # 只出 SRT，不生成 ASS
-uv run uhura video.mkv --no-ass
+uv run uhura transcribe video.mkv --no-ass
 ```
+
+子命令必须显式写：`uhura transcribe <target>` 或 `uhura jobs`，
+不带子命令会打印用法提示。
+
+## 任务记录
+
+每次运行都会记为一个「任务」，存入 `.uhura.db`（SQLite），
+CLI 与 Web UI 共用同一份记录：
+
+```bash
+# 查看历史任务
+uv run uhura jobs
+
+# 查看某个任务的每集状态与所用选项
+uv run uhura jobs show <id>
+
+# 回放某集已保存的字幕
+uv run uhura jobs segments <id> <episode>
+
+# 本次不记录
+uv run uhura transcribe video.mkv --no-record
+```
+
+CLI 跑完的任务可以直接在 Web UI 里看到进度并回放字幕；
+反过来在 Web 里提交的任务也能用 `uhura jobs` 查询。
 
 ## 人工修正 ASR 错误
 
@@ -66,7 +134,7 @@ fixes.add(Path('out/xxx'), 298, 'Green finder.', 'Green! Find her.')
 "
 
 # 3. 重跑（自动应用补丁，只重做翻译）
-uv run uhura video.mkv --out out
+uv run uhura transcribe video.mkv --out out
 ```
 
 补丁文件（`out/xxx.fixes.json`）：
@@ -156,10 +224,15 @@ phaser = "相位枪"
 
 ```
 src/uhura/
-├── core/                   纯数据 + 协议
+├── core/                   与界面无关的公共层
 │   ├── types.py            Segment / Cue / Transcript
 │   ├── subtitle.py         SRT 读写
-│   └── registry.py         插件注册表
+│   ├── registry.py         插件注册表
+│   ├── naming.py           产物命名与断点判断（xxx.transcript.en.srt）
+│   ├── video.py            视频收集
+│   ├── pipeline.py         单集处理（ASR/翻译/渲染）
+│   ├── task.py             任务模型与执行（CLI/Web 共用）
+│   └── store.py            SQLite 任务库（CLI/Web 共用）
 ├── asr/                    ASR 后端（可插拔）
 ├── translator/             翻译后端（可插拔）
 ├── renderer/               渲染器
@@ -167,8 +240,15 @@ src/uhura/
 ├── validate.py             译文校验（术语、漏译）
 ├── glossary.py             术语表加载
 ├── config.py               TOML 配置
-├── naming.py               Jellyfin 字幕命名
-└── pipeline.py             编排
+├── jellyfin.py             Jellyfin 外部字幕命名（视频名.语言.srt）
+├── suspect.py              可疑片段检测
+├── fixes.py                人工修正补丁
+├── web/                    Web UI（可选依赖）
+│   ├── __init__.py         uhura-web 入口
+│   ├── app.py              FastAPI 路由 + SSE
+│   ├── jobs.py             任务管理器（线程/SSE）
+│   └── static/             前端（HTML/CSS/JS）
+└── cli.py                  命令行（transcribe / jobs）
 ```
 
 ### 扩展新后端

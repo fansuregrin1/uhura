@@ -67,8 +67,19 @@ def batch_translate(
     batch_size: int = 15,
     glossary: Glossary | None = None,
     context: str = "",
+    on_progress=None,
 ) -> list[str]:
-    """分批翻译，返回等长列表。"""
+    """分批翻译，返回等长列表。
+
+    Args:
+        backend: 翻译后端。
+        singles: 待翻译文本。
+        batch_size: 每批条数。
+        glossary: 术语表。
+        context: 额外上下文。
+        on_progress: 进度回调 (阶段名, 百分比)；None 时打印到 stdout。
+            阶段名固定为 "translate"，百分比为 0-100。
+    """
     if not singles:
         return []
 
@@ -81,7 +92,11 @@ def batch_translate(
         chunk = singles[i:i + batch_size]
         out.extend(_translate_chunk(backend, chunk, context))
         done = min(i + batch_size, total)
-        print(f"  进度 {done}/{total}", flush=True)
+        pct = int(done * 100 / total)
+        if on_progress is not None:
+            on_progress("translate", pct)
+        else:
+            print(f"  进度 {done}/{total}", flush=True)
     return out
 
 

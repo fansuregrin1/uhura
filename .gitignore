@@ -27,3 +27,10 @@ preview/
 
 # 个人配置（uhura.toml.example 是模板，保留在版本控制中）
 uhura.toml
+
+# Web UI 任务历史（SQLite）
+.uhura.db
+.uhura.db-wal
+.uhura.db-shm
+# 旧版数据库名
+.uhura-web.db

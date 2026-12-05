@@ -6,12 +6,11 @@ from pathlib import Path
 import pytest
 
 from uhura.config import Config
-from uhura.pipeline import (
+from uhura.core.naming import (
     SUFFIX_ASR_OUTPUT,
     already_done,
     ass_title,
     bilingual_suffix,
-    collect_videos,
     missing_outputs,
     output_paths,
     short_lang,
@@ -19,6 +18,7 @@ from uhura.pipeline import (
     video_stem,
     with_sfx,
 )
+from uhura.core.video import collect_videos
 
 
 class TestSuffix:

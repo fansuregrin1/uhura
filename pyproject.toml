@@ -10,7 +10,14 @@ dependencies = [
 ]
 
 [project.scripts]
-uhura = "uhura.pipeline:main"
+uhura = "uhura.cli:main"
+uhura-web = "uhura.web:main"
+
+[project.optional-dependencies]
+web = [
+    "fastapi>=0.165.1",
+    "uvicorn[standard]>=0.55.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
@@ -22,6 +29,9 @@ dev = [
     "flake8>=7.5.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
+    # 本地至少要能跑 Web 测试
+    "fastapi>=0.165.1",
+    "uvicorn[standard]>=0.55.0",
 ]
 
 [tool.pytest.ini_options]

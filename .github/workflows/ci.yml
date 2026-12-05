@@ -23,8 +23,9 @@ jobs:
 
       # mlx-whisper 仅支持 Apple Silicon，Linux 上跳过安装。
       # 测试不依赖它：mlx_whisper 在 transcribe() 内部才延迟导入。
+      # --extra web 装上 FastAPI，否则 Web 相关测试会被跳过。
       - name: Install dependencies
-        run: uv sync --no-install-package mlx-whisper
+        run: uv sync --no-install-package mlx-whisper --extra web
 
       - name: Lint
         run: uv run flake8 .
