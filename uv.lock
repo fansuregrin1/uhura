@@ -1711,9 +1711,11 @@ web = [
 [package.dev-dependencies]
 dev = [
     { name = "babel" },
+    { name = "fastapi" },
     { name = "flake8" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "uvicorn", extra = ["standard"] },
 ]
 
 [package.metadata]
@@ -1727,9 +1729,11 @@ provides-extras = ["web"]
 [package.metadata.requires-dev]
 dev = [
     { name = "babel", specifier = ">=2.19.0" },
+    { name = "fastapi", specifier = ">=0.165.1" },
     { name = "flake8", specifier = ">=7.5.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.55.0" },
 ]
 
 [[package]]

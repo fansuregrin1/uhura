@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Web API 测试（不启动真实服务器）。"""
+"""Web API 测试（不启动真实服务器）。
+
+Web 是可选依赖（uhura[web]），未安装时整个模块跳过。
+"""
 from pathlib import Path
 
 import pytest
 
-from uhura.web.app import create_app
-from uhura.web.jobs import EpisodeState, Job, JobManager, JobStatus
-
+# 必须先于 uhura.web.app 导入：后者依赖 FastAPI
+pytest.importorskip("fastapi")
 TestClient = pytest.importorskip("fastapi.testclient").TestClient
+
+from uhura.web.app import create_app  # noqa: E402
+from uhura.web.jobs import (  # noqa: E402
+    EpisodeState,
+    Job,
+    JobManager,
+    JobStatus,
+)
 
 
 @pytest.fixture
@@ -478,13 +488,13 @@ class TestBuildConfig:
     """选项叠加到配置。"""
 
     def test_empty_keeps_config(self, tmp_path, monkeypatch):
-        from uhura.web.jobs import build_config
+        from uhura.core.task import build_config
 
         cfg = build_config({})
         assert cfg.asr.language          # 保持配置文件的值
 
     def test_overrides(self):
-        from uhura.web.jobs import build_config
+        from uhura.core.task import build_config
 
         cfg = build_config({
             "asr_backend": "mlx_whisper",
@@ -507,7 +517,7 @@ class TestBuildConfig:
         assert cfg.renderer.ass is False
 
     def test_blank_string_ignored(self):
-        from uhura.web.jobs import build_config
+        from uhura.core.task import build_config
 
         base = build_config({})
         cfg = build_config({"language": "  ", "asr_model": ""})
