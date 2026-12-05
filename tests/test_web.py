@@ -511,7 +511,7 @@ class TestBuildConfig:
 class TestSchemaGuard:
     """旧版本表结构应明确报错，而不是静默出错。"""
 
-    def test_old_segments_schema_rejected(self, tmp_path):
+    def test_old_jobs_schema_rejected(self, tmp_path):
         import sqlite3
 
         import pytest
@@ -519,11 +519,12 @@ class TestSchemaGuard:
         p = tmp_path / "old.db"
         db = sqlite3.connect(str(p))
         db.execute("""
-            CREATE TABLE segments (
-                job_id TEXT NOT NULL, episode TEXT NOT NULL,
-                start REAL NOT NULL, end REAL NOT NULL,
-                text TEXT NOT NULL,
-                PRIMARY KEY (job_id, episode, start)
+            CREATE TABLE jobs (
+                id TEXT PRIMARY KEY, directory TEXT NOT NULL,
+                out_dir TEXT NOT NULL, status TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                cancelled INTEGER NOT NULL DEFAULT 0,
+                error TEXT NOT NULL DEFAULT ''
             )
         """)
         db.commit()
