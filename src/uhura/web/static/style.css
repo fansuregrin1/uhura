@@ -432,9 +432,13 @@ input[type="text"]:focus {
   pointer-events: none;
 }
 
+/* 隐藏原生箭头，避免与 .select-wrap::after 自绘箭头重复；
+   下拉仍然可点，行为不变 */
 .select-wrap select {
-  appearance: auto;
-  -webkit-appearance: auto;
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-image: none;
   padding-right: 28px;
   cursor: pointer;
 }
