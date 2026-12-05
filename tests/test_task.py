@@ -183,6 +183,32 @@ class TestCLIParser:
         pipeline.main()
         assert captured == {"action": "show", "job_id": "abc"}
 
+    def test_transcribe_is_a_subcommand(self, monkeypatch):
+        """强制使用子命令：不带子命令时打印帮助并退出。"""
+        import sys
+
+        import pytest
+
+        import uhura.pipeline as pipeline
+
+        # argparse 对未知子命令会以 SystemExit(2) 退出
+        monkeypatch.setattr(sys, "argv", ["uhura", "/tmp/x"])
+        with pytest.raises(SystemExit) as ei:
+            pipeline.main()
+        assert ei.value.code == 2
+
+    def test_no_args_shows_help(self, monkeypatch):
+        import sys
+
+        import pytest
+
+        import uhura.pipeline as pipeline
+
+        monkeypatch.setattr(sys, "argv", ["uhura"])
+        with pytest.raises(SystemExit) as ei:
+            pipeline.main()
+        assert ei.value.code == 1
+
     def test_list_default(self, monkeypatch):
         import sys
 

@@ -543,7 +543,9 @@ def main():
     jobs_p.add_argument("job_id", nargs="?")
     jobs_p.add_argument("episode", nargs="?")
 
-    ap = sub.add_parser("run", help="处理视频（默认命令）")
+    ap = sub.add_parser(
+        "transcribe", help="转写视频并生成字幕（ASR → 翻译 → 渲染）"
+    )
     ap.add_argument("target", help="视频文件或目录")
     ap.add_argument("-o", "--out", default="out", help="输出目录")
     ap.add_argument("--force", action="store_true", help="强制重做")
@@ -562,13 +564,11 @@ def main():
         "--no-record", action="store_true",
         help="不记录任务到数据库",
     )
-    # 先判断是否带已知子命令；没有则把整个命令行当作 run 的参数，
-    # 以兼容 `uhura <target> [选项]` 的旧用法。
-    first = sys.argv[1] if len(sys.argv) > 1 else ""
-    if first not in ("jobs", "run"):
-        args = parser.parse_args(["run", *sys.argv[1:]])
-    else:
-        args = parser.parse_args()
+    args = parser.parse_args()
+
+    if args.command is None:
+        parser.print_help()
+        sys.exit(1)
 
     if args.command == "jobs":
         _cmd_jobs(args)

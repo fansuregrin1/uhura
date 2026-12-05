@@ -80,20 +80,20 @@ uv run uhura-web --port 8080
 
 ```bash
 # 转写整季
-uv run uhura "/path/to/Star.Trek.TOS.S01" --out out
+uv run uhura transcribe "/path/to/Star.Trek.TOS.S01" --out out
 
 # 单集
-uv run uhura video.mkv
+uv run uhura transcribe video.mkv
 
 # 换术语表
-uv run uhura video.mkv --glossary tos
+uv run uhura transcribe video.mkv --glossary tos
 
 # 只出 SRT，不生成 ASS
-uv run uhura video.mkv --no-ass
-
-# 也支持显式的 run 子命令
-uv run uhura run video.mkv
+uv run uhura transcribe video.mkv --no-ass
 ```
+
+子命令必须显式写：`uhura transcribe <target>` 或 `uhura jobs`，
+不带子命令会打印用法提示。
 
 ## 任务记录
 
@@ -111,7 +111,7 @@ uv run uhura jobs show <id>
 uv run uhura jobs segments <id> <episode>
 
 # 本次不记录
-uv run uhura video.mkv --no-record
+uv run uhura transcribe video.mkv --no-record
 ```
 
 CLI 跑完的任务可以直接在 Web UI 里看到进度并回放字幕；
@@ -134,7 +134,7 @@ fixes.add(Path('out/xxx'), 298, 'Green finder.', 'Green! Find her.')
 "
 
 # 3. 重跑（自动应用补丁，只重做翻译）
-uv run uhura video.mkv --out out
+uv run uhura transcribe video.mkv --out out
 ```
 
 补丁文件（`out/xxx.fixes.json`）：
