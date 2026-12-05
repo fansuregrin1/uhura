@@ -1,0 +1,26 @@
+# uhura 配置示例
+# 复制为项目根目录的 uhura.toml 即可生效
+
+[asr]
+# 可选：mlx_whisper（阶段 3 会加 faster_whisper / openai_api）
+backend = "mlx_whisper"
+model = "models/whisper-large-v3-turbo"
+language = "en"
+word_timestamps = true
+
+[translator]
+# 可选：deepseek（阶段 3 会加 openai_compat / ollama）
+backend = "deepseek"
+model = "deepseek-chat"
+target = "zh-Hans"
+batch_size = 15
+# 术语表目录名（glossaries/<名字>/），留空表示不使用术语表
+glossary = "tos"
+
+[renderer]
+srt = true
+ass = true
+ass_style = "bilingual_cn_en"
+author = "fansuregrin"
+# 写入 ASS 元信息的作者名
+author = "fansuregrin"

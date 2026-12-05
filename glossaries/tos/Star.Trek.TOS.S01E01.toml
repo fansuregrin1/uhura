@@ -1,0 +1,29 @@
+name = "S01E01 The Man Trap 单集专名"
+target = "zh-Hans"
+description = "本集特有的人物与专名"
+
+[persons]
+# 主要人物
+Crater = "克雷特"
+"Robert Crater" = "罗伯特·克雷特"
+"Nancy Crater" = "南希·克雷特"
+Nancy = "南希"
+# Robert 的昵称
+Bob = "鲍勃"
+
+# 船员
+"Crewman Darnell" = "达内尔船员"
+Darnell = "达内尔"
+"Crewman Green" = "格林船员"
+Green = "格林"
+Sturgeon = "斯特金"
+
+# 名字与昵称
+# McCoy 的名字，Nancy 以此称呼他
+Leonard = "伦纳德"
+# Nancy 给 McCoy 起的昵称
+Plum = "普拉姆"
+
+[tech]
+# 虚构植物
+"Borgia plant" = "波吉亚植物"

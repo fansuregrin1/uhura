@@ -1,0 +1,29 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Test / coverage
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# macOS
+.DS_Store
+
+# 本地数据：模型软链接与处理产物
+models/
+out/
+preview/
+
+# 个人配置（uhura.toml.example 是模板，保留在版本控制中）
+uhura.toml
