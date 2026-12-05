@@ -224,16 +224,24 @@ main {
   box-shadow: var(--shadow-sm);
 }
 
-.card h2 {
+.card > h2 {
   font-size: 15px;
   font-weight: 600;
   color: var(--text);
+  line-height: 1.4;
+  margin-bottom: 16px;
+}
+
+/* 带副标题的卡片：标题下方紧跟说明，整体再由说明留出底部间距 */
+.card > h2 + .card-desc {
+  margin-top: -10px;
 }
 
 .card-desc {
   color: var(--text-faint);
   font-size: 12.5px;
-  margin: -6px 0 16px;
+  line-height: 1.6;
+  margin-bottom: 18px;
 }
 
 .card-head {
