@@ -5,6 +5,7 @@ const state = {
   activeJobId: null,
   consoleJobId: null,
   consoleEpisode: null,
+  consoleSeen: new Set(),
   browsePath: null,
   browseParent: null,
   browseTarget: "dir",    // 浏览结果写回哪个输入框
@@ -156,20 +157,63 @@ function renderJobDetail() {
 function openConsole(jobId, episode) {
   state.consoleJobId = jobId;
   state.consoleEpisode = episode;
+  // 已渲染的字幕起点（按 start 去重，避免回放与实时重叠）
+  state.consoleSeen = new Set();
   $("#console").classList.remove("hidden");
   $("#console-ep").textContent = episode;
-  $("#console-body").innerHTML = "";
+  const body = $("#console-body");
+  body.innerHTML = "";
+  body.classList.add("loading");
+  setConsoleStatus("加载中…");
   // 滚动到可见
   $("#console").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  loadSavedSegments(jobId, episode);
 }
 
-function appendSegment(data) {
+/** 打开一集时先回放数据库里已保存的字幕。 */
+async function loadSavedSegments(jobId, episode) {
+  try {
+    const data = await api(
+      `/api/jobs/${jobId}/episodes/${encodeURIComponent(episode)}/segments`,
+    );
+    // 用户可能已经切到别的一集
+    if (state.consoleJobId !== jobId ||
+        state.consoleEpisode !== episode) return;
+    for (const s of data.segments) {
+      appendSegment({ ...s, job_id: jobId, episode }, false);
+    }
+    const job = state.jobs.get(jobId);
+    const ep = job && job.episodes.find((e) => e.name === episode);
+    const running = ep && ep.status === "running";
+    setConsoleStatus(
+      data.segments.length === 0
+        ? (running ? "等待字幕输出…" : "没有字幕记录")
+        : (running ? "实时中" : "回放"),
+    );
+  } catch (err) {
+    setConsoleStatus(`加载失败：${err.message}`);
+  } finally {
+    const body = $("#console-body");
+    if (body) body.classList.remove("loading");
+  }
+}
+
+function setConsoleStatus(text) {
+  $("#console-status").textContent = text;
+}
+
+function appendSegment(data, animate = true) {
   if (data.job_id !== state.consoleJobId) return;
   if (data.episode !== state.consoleEpisode) return;
 
+  const key = `${data.start}|${data.text}`;
+  if (state.consoleSeen.has(key)) return;
+  state.consoleSeen.add(key);
+
   const body = $("#console-body");
+  body.classList.remove("loading");
   const line = document.createElement("div");
-  line.className = "console-line new";
+  line.className = animate ? "console-line new" : "console-line";
   line.innerHTML = `
     <span class="console-time">${fmtTime(data.start)}</span>
     <span class="console-text"></span>

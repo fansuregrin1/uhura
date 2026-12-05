@@ -56,8 +56,10 @@ uv run uhura-web --port 8080
 - **目录浏览器** — 点选视频目录，无需手输路径
 - **任务队列** — 提交后台任务，实时查看每集进度
 - **实时字幕** — ASR 转写过程中逐句显示识别结果
+- **字幕回放** — 处理完成后点任一集可回看完整识别文本
 - **取消任务** — 当前集跑完后停止后续处理
-- **任务历史** — 重启服务后仍可查看此前提交的任务
+- **任务历史** — 任务、单集进度与字幕存入 SQLite
+  （`.uhura-web.db`），重启服务后仍可查看和回放
 
 服务默认只监听 `127.0.0.1`，仅本机可访问。输出目录留空时使用
 项目根目录下的 `out/`。
@@ -70,6 +72,7 @@ uv run uhura-web --port 8080
 | `POST /api/jobs` | 提交任务 |
 | `POST /api/jobs/{id}/cancel` | 取消任务 |
 | `GET /api/stream` | SSE 事件流 |
+| `GET /api/jobs/{id}/episodes/{ep}/segments` | 回放某集字幕 |
 | `GET /api/browse?path=` | 浏览目录 |
 | `GET/PUT /api/config` | 读写配置 |
 
@@ -214,6 +217,7 @@ src/uhura/
 │   ├── __init__.py         uhura-web 入口
 │   ├── app.py              FastAPI 路由 + SSE
 │   ├── jobs.py             任务管理器
+│   ├── store.py            SQLite 存储（任务/进度/字幕）
 │   └── static/             前端（HTML/CSS/JS）
 └── pipeline.py             编排
 ```

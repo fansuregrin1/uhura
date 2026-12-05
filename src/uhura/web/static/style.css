@@ -572,9 +572,22 @@ input[type="text"]:focus {
   line-height: 1.8;
 }
 
-.console-body:empty::after {
-  content: "等待字幕输出…";
+.console-body.loading:empty::after {
+  content: "加载中…";
   color: var(--text-faint);
+}
+
+.pill {
+  font-size: 11px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.pill:empty {
+  display: none;
 }
 
 .console-line {

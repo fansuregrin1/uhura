@@ -17,7 +17,7 @@ def client(tmp_path, monkeypatch):
     import uhura.web.app as web_app
 
     monkeypatch.setattr(
-        web_app, "JOB_STATE_PATH", tmp_path / "jobs.json"
+        web_app, "JOB_DB_PATH", tmp_path / "web.db"
     )
     app = create_app()
     return TestClient(app)
@@ -256,7 +256,7 @@ class TestSubmitOutDir:
 
 
 class TestJobManagerPersistence:
-    """任务历史持久化。"""
+    """任务历史持久化（SQLite）。"""
 
     def _make_job(self, **kw) -> Job:
         return Job(
@@ -275,14 +275,14 @@ class TestJobManagerPersistence:
         )
 
     def test_roundtrip(self, tmp_path):
-        p = tmp_path / "jobs.json"
-        m1 = JobManager(persist_path=p)
+        p = tmp_path / "web.db"
+        m1 = JobManager(db_path=p)
         job = self._make_job()
         m1._jobs[job.id] = job
-        m1._save()
+        m1._save_job(job)
         assert p.exists()
 
-        m2 = JobManager(persist_path=p)
+        m2 = JobManager(db_path=p)
         loaded = m2.get("abc123")
         assert loaded is not None
         assert loaded.status == JobStatus.DONE
@@ -291,8 +291,8 @@ class TestJobManagerPersistence:
         assert Path(loaded.directory) == Path("/v")
 
     def test_interrupted_job_marked_failed(self, tmp_path):
-        p = tmp_path / "jobs.json"
-        m1 = JobManager(persist_path=p)
+        p = tmp_path / "web.db"
+        m1 = JobManager(db_path=p)
         job = self._make_job(
             status=JobStatus.RUNNING,
             ep_status=JobStatus.RUNNING,
@@ -300,21 +300,102 @@ class TestJobManagerPersistence:
             percent=42,
         )
         m1._jobs[job.id] = job
-        m1._save()
+        m1._save_job(job)
 
-        m2 = JobManager(persist_path=p)
+        m2 = JobManager(db_path=p)
         loaded = m2.get("abc123")
         assert loaded.status == JobStatus.FAILED
         assert loaded.error
         assert loaded.episodes["E01"].status == JobStatus.FAILED
 
-    def test_corrupt_file_ignored(self, tmp_path):
-        p = tmp_path / "jobs.json"
-        p.write_text("{not json", encoding="utf-8")
-        m = JobManager(persist_path=p)
+    def test_segments_roundtrip(self, tmp_path):
+        p = tmp_path / "web.db"
+        m1 = JobManager(db_path=p)
+        m1._save_segments("j1", "E01", [
+            {"start": 1.0, "end": 2.0, "text": "hello"},
+            {"start": 3.0, "end": 4.0, "text": "world"},
+        ])
+        # 同一个时间点重复写入应覆盖而非报错
+        m1._save_segments("j1", "E01", [
+            {"start": 3.0, "end": 4.5, "text": "world!"},
+        ])
+
+        m2 = JobManager(db_path=p)
+        segs = m2.segments("j1", "E01")
+        assert [s["text"] for s in segs] == ["hello", "world!"]
+        assert segs[1]["end"] == 4.5
+        assert m2.segments("j1", "OTHER") == []
+
+    def test_segments_isolated_per_episode(self, tmp_path):
+        m = JobManager(db_path=tmp_path / "web.db")
+        m._save_segments("j1", "E01", [
+            {"start": 5.0, "end": 6.0, "text": "a"},
+        ])
+        m._save_segments("j1", "E02", [
+            {"start": 5.0, "end": 6.0, "text": "b"},
+        ])
+        assert m.segments("j1", "E01")[0]["text"] == "a"
+        assert m.segments("j1", "E02")[0]["text"] == "b"
+
+    def test_schema_created(self, tmp_path):
+        import sqlite3
+
+        p = tmp_path / "web.db"
+        JobManager(db_path=p)
+        db = sqlite3.connect(str(p))
+        names = {
+            r[0] for r in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        db.close()
+        assert {"jobs", "episodes", "segments"} <= names
+
+    def test_no_db_path(self):
+        m = JobManager()
+        m._save_segments("j", "e", [{"start": 1, "end": 2, "text": "x"}])
+        assert m.segments("j", "e") == []   # 不应报错
         assert m.list_jobs() == []
 
-    def test_no_persist_path(self):
-        m = JobManager()
-        m._save()       # 不应报错
-        assert m.list_jobs() == []
+
+class TestSegmentAPI:
+    """字幕回放接口。"""
+
+    def _submit(self, client, tmp_path):
+        f = tmp_path / "E01.mkv"
+        f.write_text("")
+        res = client.post("/api/jobs", json={"directory": str(f)})
+        assert res.status_code == 200
+        return res.json()["id"]
+
+    def test_empty_before_processing(self, client, tmp_path):
+        job_id = self._submit(client, tmp_path)
+        res = client.get(
+            f"/api/jobs/{job_id}/episodes/E01/segments"
+        )
+        assert res.status_code == 200
+        assert res.json()["segments"] == []
+
+    def test_unknown_job(self, client):
+        res = client.get("/api/jobs/nope/episodes/E01/segments")
+        assert res.status_code == 404
+
+    def test_unknown_episode(self, client, tmp_path):
+        job_id = self._submit(client, tmp_path)
+        res = client.get(
+            f"/api/jobs/{job_id}/episodes/NOPE/segments"
+        )
+        assert res.status_code == 404
+
+    def test_returns_saved_segments(self, client, tmp_path):
+        job_id = self._submit(client, tmp_path)
+        manager = client.app.state.manager
+        manager._save_segments(job_id, "E01", [
+            {"start": 2.0, "end": 3.0, "text": "second"},
+            {"start": 1.0, "end": 1.5, "text": "first"},
+        ])
+        res = client.get(
+            f"/api/jobs/{job_id}/episodes/E01/segments"
+        )
+        data = res.json()
+        assert [s["text"] for s in data["segments"]] == ["first", "second"]

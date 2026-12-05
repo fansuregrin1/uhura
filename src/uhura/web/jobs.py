@@ -4,10 +4,13 @@
 
 单 worker 线程串行执行任务（ASR 独占 GPU），
 通过事件队列向 SSE 订阅者广播进度。
+
+持久化由 :class:`uhura.web.store.JobStore` 负责：
+任务、单集进度和实时字幕都写入 SQLite，服务重启后仍可查看
+历史任务并回放字幕。
 """
 from __future__ import annotations
 
-import json
 import queue
 import threading
 import time
@@ -18,6 +21,12 @@ from pathlib import Path
 
 from uhura import config
 from uhura.pipeline import collect_videos, process_one, video_stem
+from uhura.web.store import JobStore
+
+# 字幕落盘节流：超过这么多条就写一次库
+SEGMENT_FLUSH_COUNT = 50
+# 或距上次写库超过这么多秒就写一次
+SEGMENT_FLUSH_SECONDS = 2.0
 
 
 class JobStatus(Enum):
@@ -73,21 +82,21 @@ class Event:
 class JobManager:
     """任务管理器：单 worker 串行执行。"""
 
-    def __init__(self, persist_path: Path | None = None):
+    def __init__(self, db_path: Path | None = None):
         """建立管理器。
 
         Args:
-            persist_path: 任务列表持久化文件（JSON）。重启后
-                历史任务仍可在界面查看；进程外的旧任务会被
-                标记为中断。None 表示不持久化。
+            db_path: SQLite 数据库路径。重启后历史任务仍可在
+                界面查看，进程外的旧任务会被标记为中断。
+                None 表示只存在内存里，不落盘。
         """
         self._jobs: dict[str, Job] = {}
         self._queue: queue.Queue[str] = queue.Queue()
         self._subscribers: list[queue.Queue[Event]] = []
         self._lock = threading.Lock()
         self._worker: threading.Thread | None = None
-        self._persist_path = persist_path
-        if persist_path is not None:
+        self._store = JobStore(db_path) if db_path is not None else None
+        if self._store is not None:
             self._load()
 
     # ---------- 生命周期 ----------
@@ -130,48 +139,44 @@ class JobManager:
     # ---------- 持久化 ----------
 
     def _load(self) -> None:
-        """从磁盘恢复任务列表。"""
-        p = self._persist_path
-        if p is None or not p.exists():
-            return
+        """从数据库恢复任务列表。"""
+        assert self._store is not None
         try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return
-
-        for item in raw.get("jobs", []):
-            try:
-                job = _job_from_dict(item)
-            except (KeyError, ValueError):
-                continue
-            if job.status in (JobStatus.PENDING, JobStatus.RUNNING):
-                # 上次进程退出时还没跑完，worker 已不存在
-                job.status = JobStatus.FAILED
-                job.error = "服务重启，任务中断"
-                for ep in job.episodes.values():
-                    if ep.status in (JobStatus.PENDING, JobStatus.RUNNING):
-                        ep.status = JobStatus.FAILED
-                        ep.stage = "failed"
-                        ep.error = "服务重启，任务中断"
-            self._jobs[job.id] = job
-
-    def _save(self) -> None:
-        """把任务列表写回磁盘。"""
-        p = self._persist_path
-        if p is None:
-            return
-        with self._lock:
-            jobs = [job_dict(j) for j in self._jobs.values()]
-        try:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(
-                json.dumps({"jobs": jobs}, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            tmp.replace(p)
-        except OSError:
+            self._store.mark_interrupted()
+            for d in self._store.snapshot_jobs():
+                job = _job_from_dict(d)
+                self._jobs[job.id] = job
+        except Exception:  # noqa: BLE001  数据库损坏不应阻止启动
             pass
+
+    def _save_job(self, job: Job) -> None:
+        """把单个任务写库。"""
+        if self._store is None:
+            return
+        try:
+            self._store.save_job(job_dict(job))
+        except Exception:  # noqa: BLE001  落盘失败不影响处理
+            pass
+
+    def _save_segments(
+        self, job_id: str, episode: str, segs: list[dict]
+    ) -> None:
+        """把一批字幕写库。"""
+        if self._store is None:
+            return
+        try:
+            self._store.save_segments(job_id, episode, segs)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def segments(self, job_id: str, episode: str) -> list[dict]:
+        """读取某一集已保存的字幕（供界面回放）。"""
+        if self._store is None:
+            return []
+        try:
+            return self._store.load_segments(job_id, episode)
+        except Exception:  # noqa: BLE001
+            return []
 
     # ---------- 任务操作 ----------
 
@@ -207,7 +212,7 @@ class JobManager:
 
         self._queue.put(job.id)
         self._publish(Event("job", job_dict(job)))
-        self._save()
+        self._save_job(job)
         return job
 
     def get(self, job_id: str) -> Job | None:
@@ -229,6 +234,7 @@ class JobManager:
             return False
         job.cancelled = True
         self._publish(Event("job", job_dict(job)))
+        self._save_job(job)
         return True
 
     # ---------- worker ----------
@@ -245,11 +251,12 @@ class JobManager:
                 job.status = JobStatus.FAILED
                 job.error = str(e)
                 self._publish(Event("job", job_dict(job)))
-            self._save()
+            self._save_job(job)
 
     def _run_job(self, job: Job) -> None:
         job.status = JobStatus.RUNNING
         self._publish(Event("job", job_dict(job)))
+        self._save_job(job)
 
         cfg = config.load_config()
 
@@ -278,13 +285,39 @@ class JobManager:
         ep.stage = "asr"
         ep.percent = 0
         self._publish(Event("episode", episode_dict(job.id, ep)))
+        self._save_job(job)
+
+        # 字幕缓冲：按条数或时间节流写库
+        buffer: list[dict] = []
+        last_flush = time.monotonic()
+
+        def flush_segments(force: bool = False) -> None:
+            nonlocal last_flush
+            if not buffer:
+                return
+            now = time.monotonic()
+            if (
+                not force
+                and len(buffer) < SEGMENT_FLUSH_COUNT
+                and now - last_flush < SEGMENT_FLUSH_SECONDS
+            ):
+                return
+            self._save_segments(job.id, name, buffer)
+            ep.segments += len(buffer)
+            buffer.clear()
+            last_flush = now
 
         def on_progress(stage: str, percent: int) -> None:
             ep.stage = stage
             ep.percent = percent
+            # 阶段变化时顺带落盘，保证进度不丢
+            flush_segments(force=True)
             self._publish(Event("episode", episode_dict(job.id, ep)))
+            self._save_job(job)
 
         def on_segment(seg: dict) -> None:
+            buffer.append(seg)
+            flush_segments()
             self._publish(Event("segment", {
                 "job_id": job.id,
                 "episode": name,
@@ -300,12 +333,14 @@ class JobManager:
                 on_segment=on_segment,
             )
         except Exception as e:  # noqa: BLE001
+            flush_segments(force=True)
             ep.status = JobStatus.FAILED
             ep.stage = "failed"
             ep.error = str(e)
             self._publish(Event("episode", episode_dict(job.id, ep)))
-            self._save()
+            self._save_job(job)
             return
+        flush_segments(force=True)
 
         if ok:
             ep.status = JobStatus.DONE
@@ -317,7 +352,7 @@ class JobManager:
             ep.error = "处理失败"
 
         self._publish(Event("episode", episode_dict(job.id, ep)))
-        self._save()
+        self._save_job(job)
 
 
 # ---------------- 序列化 ----------------
@@ -325,7 +360,7 @@ class JobManager:
 
 def job_dict(job: Job) -> dict:
     """序列化 Job 为可 JSON 化的 dict。"""
-    total = len(job.videos)
+    total = len(job.videos) or len(job.episodes)
     done = sum(
         1
         for e in job.episodes.values()
@@ -361,7 +396,7 @@ def episode_dict(job_id: str, ep: EpisodeState) -> dict:
 
 
 def _job_from_dict(d: dict) -> Job:
-    """从持久化的 dict 恢复 Job。
+    """从数据库读出的 dict 恢复 Job。
 
     恢复的任务只用于展示历史，不会重新入队执行。
     """

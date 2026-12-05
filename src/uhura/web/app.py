@@ -31,15 +31,15 @@ from uhura.web.jobs import JobManager, job_dict
 STATIC_DIR = Path(__file__).parent / "static"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
-# 任务列表持久化位置：优先放配置目录（$UHURA_CONFIG 所在目录，
+# 任务数据库位置：优先放配置目录（$UHURA_CONFIG 所在目录，
 # 即项目根或用户主目录），否则放项目根；都没有再退回用户主目录。
 _cfg = uhura_config.find_config()
 if _cfg is not None:
-    JOB_STATE_PATH = _cfg.resolve().parent / ".uhura-web-jobs.json"
+    JOB_DB_PATH = _cfg.resolve().parent / ".uhura-web.db"
 elif (PROJECT_ROOT / "pyproject.toml").exists():
-    JOB_STATE_PATH = PROJECT_ROOT / ".uhura-web-jobs.json"
+    JOB_DB_PATH = PROJECT_ROOT / ".uhura-web.db"
 else:
-    JOB_STATE_PATH = Path.home() / ".uhura-web-jobs.json"
+    JOB_DB_PATH = Path.home() / ".uhura-web.db"
 
 # 任务的默认输出目录：项目根下的 out（与 CLI 默认一致，
 # 但为绝对路径，便于界面展示和跨 cwd 追踪）。
@@ -82,7 +82,7 @@ def create_app(
         FastAPI 实例。
     """
     app = FastAPI(title="uhura", version="0.1.0")
-    manager = JobManager(persist_path=JOB_STATE_PATH)
+    manager = JobManager(db_path=JOB_DB_PATH)
     manager.start()
 
     app.state.manager = manager
@@ -178,6 +178,23 @@ def create_app(
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         return job_dict(job)
+
+    @app.get("/api/jobs/{job_id}/episodes/{episode}/segments")
+    def episode_segments(job_id: str, episode: str):
+        """读取某一集已保存的字幕（用于界面回放）。
+
+        运行中的任务也能拿到已输出的部分。
+        """
+        job = manager.get(job_id)
+        if not job:
+            raise HTTPException(404, "任务不存在")
+        if episode not in job.episodes:
+            raise HTTPException(404, "单集不存在")
+        return {
+            "job_id": job_id,
+            "episode": episode,
+            "segments": manager.segments(job_id, episode),
+        }
 
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel(job_id: str):
