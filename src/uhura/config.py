@@ -46,8 +46,8 @@ class RendererConfig:
     srt: bool = True
     ass: bool = True
     ass_style: str = "bilingual_cn_en"
-    author: str = "fansuregrin"
-    """写入 ASS 元信息的作者名。"""
+    author: str = ""
+    """写入 ASS 元信息的作者名，留空则不写入。"""
 
 
 @dataclass

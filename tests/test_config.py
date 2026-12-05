@@ -30,7 +30,8 @@ class TestDefaults:
         c = RendererConfig()
         assert c.srt is True
         assert c.ass is True
-        assert c.author
+        # 作者名默认为空（不写入 ASS 元信息）
+        assert c.author == ""
 
     def test_config_factory(self):
         c = Config()

@@ -21,6 +21,5 @@ glossary = "tos"
 srt = true
 ass = true
 ass_style = "bilingual_cn_en"
-author = "fansuregrin"
-# 写入 ASS 元信息的作者名
-author = "fansuregrin"
+# 写入 ASS 元信息的作者名，留空则不写入
+author = ""
