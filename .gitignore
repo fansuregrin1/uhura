@@ -27,3 +27,6 @@ preview/
 
 # 个人配置（uhura.toml.example 是模板，保留在版本控制中）
 uhura.toml
+
+# Web UI 任务历史
+.uhura-web-jobs.json

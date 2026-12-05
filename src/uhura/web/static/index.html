@@ -32,7 +32,8 @@
         </div>
         <div class="form-row">
           <label>输出目录</label>
-          <input id="out-input" type="text" value="out">
+          <input id="out-input" type="text" placeholder="留空则使用项目下的 out/">
+          <button id="browse-out-btn" class="btn">浏览</button>
         </div>
         <div class="form-row">
           <button id="submit-btn" class="btn primary">开始处理</button>
@@ -59,6 +60,7 @@
   <dialog id="browse-dialog">
     <div class="dialog-header">
       <h3>选择目录</h3>
+      <button id="browse-up" class="btn small">上一级</button>
       <button id="browse-close" class="btn small">关闭</button>
     </div>
     <div class="dialog-path" id="browse-path"></div>

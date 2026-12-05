@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Web API 测试（不启动真实服务器）。"""
+from pathlib import Path
+
 import pytest
 
 from uhura.web.app import create_app
+from uhura.web.jobs import EpisodeState, Job, JobManager, JobStatus
 
 TestClient = pytest.importorskip("fastapi.testclient").TestClient
 
 
 @pytest.fixture
-def client(tmp_path):
-    """测试客户端。"""
+def client(tmp_path, monkeypatch):
+    """测试客户端（任务历史写到临时目录）。"""
+    import uhura.web.app as web_app
+
+    monkeypatch.setattr(
+        web_app, "JOB_STATE_PATH", tmp_path / "jobs.json"
+    )
     app = create_app()
     return TestClient(app)
 
@@ -144,3 +152,104 @@ class TestStream:
                 "text/event-stream"
             )
             assert res.headers.get("cache-control") == "no-cache"
+
+
+class TestCacheHeaders:
+    """静态资源不缓存，改了源码刷新即可生效。"""
+
+    def test_index_no_store(self, client):
+        res = client.get("/")
+        assert res.headers.get("cache-control") == "no-store"
+
+    def test_static_no_store(self, client):
+        res = client.get("/static/app.js")
+        assert res.headers.get("cache-control") == "no-store"
+
+
+class TestSubmitOutDir:
+    """输出目录解析。"""
+
+    def test_relative_out_dir_is_absolute(self, client, tmp_path):
+        (tmp_path / "a.mkv").write_text("")
+        res = client.post("/api/jobs", json={
+            "directory": str(tmp_path),
+            "out_dir": "my_out",
+        })
+        assert res.status_code == 200
+        assert res.json()["out_dir"].startswith("/")
+        assert res.json()["out_dir"].endswith("/my_out")
+
+    def test_empty_out_dir_uses_default(self, client, tmp_path):
+        (tmp_path / "a.mkv").write_text("")
+        res = client.post("/api/jobs", json={
+            "directory": str(tmp_path),
+            "out_dir": "",
+        })
+        assert res.status_code == 200
+        assert res.json()["out_dir"].startswith("/")
+        assert res.json()["out_dir"].endswith("/out")
+
+
+class TestJobManagerPersistence:
+    """任务历史持久化。"""
+
+    def _make_job(self, **kw) -> Job:
+        return Job(
+            id="abc123",
+            directory=kw.get("directory", Path("/v")),
+            out_dir=Path("/out"),
+            videos=[],
+            status=kw.get("status", JobStatus.DONE),
+            episodes={"E01": EpisodeState(
+                name="E01",
+                status=kw.get("ep_status", JobStatus.DONE),
+                stage=kw.get("stage", "done"),
+                percent=kw.get("percent", 100),
+            )},
+            created_at=kw.get("created_at", 1000.0),
+        )
+
+    def test_roundtrip(self, tmp_path):
+        p = tmp_path / "jobs.json"
+        m1 = JobManager(persist_path=p)
+        job = self._make_job()
+        m1._jobs[job.id] = job
+        m1._save()
+        assert p.exists()
+
+        m2 = JobManager(persist_path=p)
+        loaded = m2.get("abc123")
+        assert loaded is not None
+        assert loaded.status == JobStatus.DONE
+        assert loaded.created_at == 1000.0
+        assert loaded.episodes["E01"].percent == 100
+        assert Path(loaded.directory) == Path("/v")
+
+    def test_interrupted_job_marked_failed(self, tmp_path):
+        p = tmp_path / "jobs.json"
+        m1 = JobManager(persist_path=p)
+        job = self._make_job(
+            status=JobStatus.RUNNING,
+            ep_status=JobStatus.RUNNING,
+            stage="asr",
+            percent=42,
+        )
+        m1._jobs[job.id] = job
+        m1._save()
+
+        m2 = JobManager(persist_path=p)
+        loaded = m2.get("abc123")
+        assert loaded.status == JobStatus.FAILED
+        assert loaded.error
+        assert loaded.episodes["E01"].status == JobStatus.FAILED
+
+    def test_corrupt_file_ignored(self, tmp_path):
+        p = tmp_path / "jobs.json"
+        p.write_text("{not json", encoding="utf-8")
+        m = JobManager(persist_path=p)
+        assert m.list_jobs() == []
+
+    def test_no_persist_path(self):
+        m = JobManager()
+        m._save()       # 不应报错
+        assert m.list_jobs() == []

@@ -6,6 +6,8 @@ const state = {
   consoleJobId: null,
   consoleEpisode: null,
   browsePath: null,
+  browseParent: null,
+  browseTarget: "dir",    // 浏览结果写回哪个输入框
 };
 
 // ---------- 工具 ----------
@@ -38,8 +40,17 @@ const STAGE_LABEL = {
   failed: "失败",
 };
 
+const STATUS_LABEL = {
+  pending: "等待",
+  running: "运行中",
+  done: "完成",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
 async function api(path, options = {}) {
   const res = await fetch(path, {
+    cache: "no-store",
     headers: { "Content-Type": "application/json" },
     ...options,
   });
@@ -56,7 +67,7 @@ function renderJobList() {
   const ul = $("#job-list");
   ul.innerHTML = "";
   const jobs = [...state.jobs.values()]
-    .sort((a, b) => b.id.localeCompare(a.id));
+    .sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
 
   for (const job of jobs) {
     const li = document.createElement("li");
@@ -64,9 +75,12 @@ function renderJobList() {
       (job.id === state.activeJobId ? " active" : "");
     const dirName = job.directory.split("/").filter(Boolean).pop() || "/";
     li.innerHTML = `
-      <div class="job-item-name">${dirName}</div>
-      <div class="job-item-meta">${job.done}/${job.total} · ${job.status}</div>
+      <div class="job-item-name"></div>
+      <div class="job-item-meta">${
+        job.total > 0 ? `${job.done}/${job.total} · ` : ""
+      }${STATUS_LABEL[job.status] || job.status}</div>
     `;
+    li.querySelector(".job-item-name").textContent = dirName;
     li.onclick = () => selectJob(job.id);
     ul.appendChild(li);
   }
@@ -109,19 +123,24 @@ function renderJobDetail() {
 
     const pct = ep.percent || 0;
     const showBar = ep.status === "running";
+    const stageText = showBar
+      ? `${STAGE_LABEL[ep.stage] || ep.stage} ${pct}%`
+      : (ep.error || "");
 
     li.innerHTML = `
-      <span class="badge ${ep.status}">${ep.status}</span>
-      <span class="episode-name" title="${ep.name}">${ep.name}</span>
+      <span class="badge ${ep.status}"></span>
+      <span class="episode-name"></span>
       ${showBar
         ? `<div class="progress"><div class="progress-bar" style="width:${pct}%"></div></div>`
         : ""}
-      <span class="episode-stage">${
-        showBar
-          ? `${STAGE_LABEL[ep.stage] || ep.stage} ${pct}%`
-          : (ep.error || "")
-      }</span>
+      <span class="episode-stage"></span>
     `;
+    li.querySelector(".badge").textContent =
+      STATUS_LABEL[ep.status] || ep.status;
+    const nameEl = li.querySelector(".episode-name");
+    nameEl.textContent = ep.name;
+    nameEl.title = ep.name;
+    li.querySelector(".episode-stage").textContent = stageText;
     li.onclick = () => openConsole(job.id, ep.name);
     ul.appendChild(li);
   }
@@ -225,7 +244,7 @@ function selectJob(jobId) {
 
 async function submitJob() {
   const dir = $("#dir-input").value.trim();
-  const out = $("#out-input").value.trim() || "out";
+  const out = $("#out-input").value.trim();
 
   if (!dir) {
     alert("请先选择视频目录");
@@ -266,12 +285,21 @@ async function cancelJob() {
 // ---------- 目录浏览 ----------
 
 async function browse(path) {
+  const dlg = $("#browse-dialog");
+  if (!dlg.open) return;
+  $("#browse-path").textContent = "加载中…";
+  $("#browse-list").classList.add("loading");
   try {
     const data = await api(`/api/browse?path=${encodeURIComponent(path)}`);
+    // 请求返回时对话框可能已关闭，避免无意义的重绘
+    if (!dlg.open) return;
     state.browsePath = data.path;
+    state.browseParent = data.parent;
     $("#browse-path").textContent = data.path;
+    $("#browse-up").disabled = !data.parent;
 
     const ul = $("#browse-list");
+    ul.classList.remove("loading");
     ul.innerHTML = "";
 
     if (data.parent) {
@@ -305,14 +333,33 @@ async function browse(path) {
       ul.appendChild(li);
     }
   } catch (err) {
-    alert(`浏览失败：${err.message}`);
+    if (dlg.open) {
+      $("#browse-list").classList.remove("loading");
+      alert(`浏览失败：${err.message}`);
+    }
   }
 }
 
-function openBrowse() {
+function openBrowse(target = "dir", input = null) {
   const dlg = $("#browse-dialog");
+  // 已经在浏览中，忽略重复打开
+  if (dlg.open) return;
+  state.browseTarget = target;
+  state.browsePath = null;
+  state.browseParent = null;
+  $("#browse-path").textContent = "加载中…";
+  $("#browse-up").disabled = true;
+  const ul = $("#browse-list");
+  ul.innerHTML = "";
+  ul.classList.add("loading");
   dlg.showModal();
-  browse(state.browsePath || "~");
+  const start = input && input.value.trim() ? input.value.trim() : "~";
+  browse(start);
+}
+
+function closeBrowse() {
+  const dlg = $("#browse-dialog");
+  if (dlg.open) dlg.close();
 }
 
 // ---------- 初始化 ----------
@@ -321,18 +368,30 @@ function init() {
   $("#submit-btn").onclick = submitJob;
   $("#cancel-btn").onclick = cancelJob;
 
-  $("#browse-btn").onclick = () => {
-    state.browsePath = $("#dir-input").value.trim() || null;
-    openBrowse();
+  $("#browse-btn").onclick = () => openBrowse("dir", $("#dir-input"));
+  $("#browse-out-btn").onclick =
+    () => openBrowse("out", $("#out-input"));
+
+  // 点击关闭按钮 / 点遮罩 / Esc 均可关闭对话框
+  $("#browse-close").onclick = closeBrowse;
+
+  $("#browse-up").onclick = () => {
+    if (state.browseParent) browse(state.browseParent);
   };
 
-  $("#browse-close").onclick = () => $("#browse-dialog").close();
+  $("#browse-dialog").addEventListener("click", (e) => {
+    // dialog 本身（而非内部元素）被点到，即点在了遮罩上
+    if (e.target === e.currentTarget) closeBrowse();
+  });
 
   $("#browse-select").onclick = () => {
     if (state.browsePath) {
-      $("#dir-input").value = state.browsePath;
+      const input = state.browseTarget === "out"
+        ? $("#out-input")
+        : $("#dir-input");
+      input.value = state.browsePath;
     }
-    $("#browse-dialog").close();
+    closeBrowse();
   };
 
   // 初始加载任务列表

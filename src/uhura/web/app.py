@@ -29,6 +29,21 @@ from uhura.pipeline import VIDEO_EXT
 from uhura.web.jobs import JobManager, job_dict
 
 STATIC_DIR = Path(__file__).parent / "static"
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+# 任务列表持久化位置：优先放配置目录（$UHURA_CONFIG 所在目录，
+# 即项目根或用户主目录），否则放项目根；都没有再退回用户主目录。
+_cfg = uhura_config.find_config()
+if _cfg is not None:
+    JOB_STATE_PATH = _cfg.resolve().parent / ".uhura-web-jobs.json"
+elif (PROJECT_ROOT / "pyproject.toml").exists():
+    JOB_STATE_PATH = PROJECT_ROOT / ".uhura-web-jobs.json"
+else:
+    JOB_STATE_PATH = Path.home() / ".uhura-web-jobs.json"
+
+# 任务的默认输出目录：项目根下的 out（与 CLI 默认一致，
+# 但为绝对路径，便于界面展示和跨 cwd 追踪）。
+DEFAULT_OUT_DIR = PROJECT_ROOT / "out"
 
 
 # ---------------- 请求模型 ----------------
@@ -38,7 +53,7 @@ class SubmitRequest(BaseModel):
     """提交任务请求。"""
 
     directory: str
-    out_dir: str = "out"
+    out_dir: str = ""
 
 
 class ConfigUpdate(BaseModel):
@@ -64,7 +79,7 @@ def create_app(
         FastAPI 实例。
     """
     app = FastAPI(title="uhura", version="0.1.0")
-    manager = JobManager()
+    manager = JobManager(persist_path=JOB_STATE_PATH)
     manager.start()
 
     app.state.manager = manager
@@ -73,10 +88,21 @@ def create_app(
 
     # ---------------- 静态资源 ----------------
 
+    class NoCacheStatic(StaticFiles):
+        """禁止浏览器缓存静态资源。
+
+        Web UI 直接改源码后刷新即可生效，无需清缓存。
+        """
+
+        async def get_response(self, path, scope):
+            resp = await super().get_response(path, scope)
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+
     if STATIC_DIR.is_dir():
         app.mount(
             "/static",
-            StaticFiles(directory=str(STATIC_DIR)),
+            NoCacheStatic(directory=str(STATIC_DIR)),
             name="static",
         )
 
@@ -86,7 +112,9 @@ def create_app(
         p = STATIC_DIR / "index.html"
         if not p.exists():
             return {"error": "Web UI 资源缺失"}
-        return FileResponse(p)
+        return FileResponse(
+            p, headers={"Cache-Control": "no-store"}
+        )
 
     # ---------------- 任务 API ----------------
 
@@ -112,7 +140,9 @@ def create_app(
         if not directory.is_dir():
             raise HTTPException(400, f"不是目录: {directory}")
 
-        out_dir = Path(req.out_dir).expanduser()
+        out_dir = Path(req.out_dir.strip() or DEFAULT_OUT_DIR).expanduser()
+        if not out_dir.is_absolute():
+            out_dir = PROJECT_ROOT / out_dir
         try:
             job = manager.submit(directory, out_dir)
         except ValueError as e:

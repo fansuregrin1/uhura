@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 import queue
 import threading
 import time
@@ -72,12 +73,22 @@ class Event:
 class JobManager:
     """任务管理器：单 worker 串行执行。"""
 
-    def __init__(self):
+    def __init__(self, persist_path: Path | None = None):
+        """建立管理器。
+
+        Args:
+            persist_path: 任务列表持久化文件（JSON）。重启后
+                历史任务仍可在界面查看；进程外的旧任务会被
+                标记为中断。None 表示不持久化。
+        """
         self._jobs: dict[str, Job] = {}
         self._queue: queue.Queue[str] = queue.Queue()
         self._subscribers: list[queue.Queue[Event]] = []
         self._lock = threading.Lock()
         self._worker: threading.Thread | None = None
+        self._persist_path = persist_path
+        if persist_path is not None:
+            self._load()
 
     # ---------- 生命周期 ----------
 
@@ -116,6 +127,52 @@ class JobManager:
             except queue.Full:
                 pass
 
+    # ---------- 持久化 ----------
+
+    def _load(self) -> None:
+        """从磁盘恢复任务列表。"""
+        p = self._persist_path
+        if p is None or not p.exists():
+            return
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+
+        for item in raw.get("jobs", []):
+            try:
+                job = _job_from_dict(item)
+            except (KeyError, ValueError):
+                continue
+            if job.status in (JobStatus.PENDING, JobStatus.RUNNING):
+                # 上次进程退出时还没跑完，worker 已不存在
+                job.status = JobStatus.FAILED
+                job.error = "服务重启，任务中断"
+                for ep in job.episodes.values():
+                    if ep.status in (JobStatus.PENDING, JobStatus.RUNNING):
+                        ep.status = JobStatus.FAILED
+                        ep.stage = "failed"
+                        ep.error = "服务重启，任务中断"
+            self._jobs[job.id] = job
+
+    def _save(self) -> None:
+        """把任务列表写回磁盘。"""
+        p = self._persist_path
+        if p is None:
+            return
+        with self._lock:
+            jobs = [job_dict(j) for j in self._jobs.values()]
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps({"jobs": jobs}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            tmp.replace(p)
+        except OSError:
+            pass
+
     # ---------- 任务操作 ----------
 
     def submit(self, directory: Path, out_dir: Path) -> Job:
@@ -135,6 +192,7 @@ class JobManager:
 
         self._queue.put(job.id)
         self._publish(Event("job", job_dict(job)))
+        self._save()
         return job
 
     def get(self, job_id: str) -> Job | None:
@@ -172,6 +230,7 @@ class JobManager:
                 job.status = JobStatus.FAILED
                 job.error = str(e)
                 self._publish(Event("job", job_dict(job)))
+            self._save()
 
     def _run_job(self, job: Job) -> None:
         job.status = JobStatus.RUNNING
@@ -230,6 +289,7 @@ class JobManager:
             ep.stage = "failed"
             ep.error = str(e)
             self._publish(Event("episode", episode_dict(job.id, ep)))
+            self._save()
             return
 
         if ok:
@@ -242,6 +302,7 @@ class JobManager:
             ep.error = "处理失败"
 
         self._publish(Event("episode", episode_dict(job.id, ep)))
+        self._save()
 
 
 # ---------------- 序列化 ----------------
@@ -262,6 +323,7 @@ def job_dict(job: Job) -> dict:
         "status": job.status.value,
         "total": total,
         "done": done,
+        "created_at": job.created_at,
         "cancelled": job.cancelled,
         "error": job.error,
         "episodes": [
@@ -281,3 +343,32 @@ def episode_dict(job_id: str, ep: EpisodeState) -> dict:
         "error": ep.error,
         "segments": ep.segments,
     }
+
+
+def _job_from_dict(d: dict) -> Job:
+    """从持久化的 dict 恢复 Job。
+
+    恢复的任务只用于展示历史，不会重新入队执行。
+    """
+    episodes = {
+        e["name"]: EpisodeState(
+            name=e["name"],
+            status=JobStatus(e["status"]),
+            stage=e.get("stage", "idle"),
+            percent=int(e.get("percent", 0)),
+            error=e.get("error", ""),
+            segments=int(e.get("segments", 0)),
+        )
+        for e in d.get("episodes", [])
+    }
+    return Job(
+        id=d["id"],
+        directory=Path(d["directory"]),
+        out_dir=Path(d["out_dir"]),
+        videos=[],
+        status=JobStatus(d["status"]),
+        episodes=episodes,
+        created_at=float(d.get("created_at", time.time())),
+        cancelled=bool(d.get("cancelled", False)),
+        error=d.get("error", ""),
+    )
