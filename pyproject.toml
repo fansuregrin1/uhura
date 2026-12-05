@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 [project.scripts]
-uhura = "uhura.pipeline:main"
+uhura = "uhura.cli:main"
 uhura-web = "uhura.web:main"
 
 [project.optional-dependencies]

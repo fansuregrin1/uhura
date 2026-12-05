@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from uhura import config
-from uhura.pipeline import output_paths, process_one
+from uhura.core.naming import output_paths
+from uhura.core.pipeline import process_one
 
 
 class FakeASR:

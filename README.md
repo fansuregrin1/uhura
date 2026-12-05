@@ -248,8 +248,7 @@ src/uhura/
 │   ├── app.py              FastAPI 路由 + SSE
 │   ├── jobs.py             任务管理器（线程/SSE）
 │   └── static/             前端（HTML/CSS/JS）
-├── cli.py                  命令行（transcribe / jobs）
-└── pipeline.py             兼容入口（重新导出 core.*）
+└── cli.py                  命令行（transcribe / jobs）
 ```
 
 ### 扩展新后端
