@@ -85,6 +85,38 @@ class TestMakeJob:
         assert job.options == {"language": "ja"}
 
 
+class TestJobInit:
+    """Job 初始化不应覆盖已有单集状态。"""
+
+    def test_keeps_existing_episodes(self, tmp_path):
+        from uhura.core.task import EpisodeState, Job, JobStatus
+
+        video = tmp_path / "E01.mkv"
+        job = Job(
+            id="123",
+            directory=tmp_path,
+            out_dir=tmp_path / "o",
+            videos=[video],
+            episodes={"E01": EpisodeState(
+                name="E01", status=JobStatus.DONE, percent=100,
+            )},
+        )
+        assert job.episodes["E01"].status == JobStatus.DONE
+        assert job.episodes["E01"].percent == 100
+
+    def test_fills_missing_episodes(self, tmp_path):
+        from uhura.core.task import Job, JobStatus
+
+        video = tmp_path / "E02.mkv"
+        job = Job(
+            id="123",
+            directory=tmp_path,
+            out_dir=tmp_path / "o",
+            videos=[video],
+        )
+        assert job.episodes["E02"].status == JobStatus.PENDING
+
+
 class TestStorePid:
     """进程存活判断，避免误标其他进程的任务。"""
 

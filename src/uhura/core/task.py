@@ -70,9 +70,10 @@ class Job:
     """本任务的选项快照（只含与配置文件不同的项）。"""
 
     def __post_init__(self):
+        # 只补齐缺失的单集；已有状态（如从库中恢复）不能被覆盖
         for v in self.videos:
             name = video_stem(v)
-            self.episodes[name] = EpisodeState(name=name)
+            self.episodes.setdefault(name, EpisodeState(name=name))
 
 
 # ---------------- 选项 → 配置 ----------------
