@@ -149,15 +149,15 @@ def create_app(
     @app.get("/api/jobs")
     def list_jobs():
         """任务列表（新的在前）。"""
-        return [job_dict(j) for j in manager.list_jobs()]
+        return manager.list_job_dicts()
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str):
         """单个任务详情。"""
-        job = manager.get(job_id)
-        if not job:
+        data = manager.get_dict(job_id)
+        if not data:
             raise HTTPException(404, "任务不存在")
-        return job_dict(job)
+        return data
 
     @app.post("/api/jobs")
     def submit(req: SubmitRequest):
@@ -296,27 +296,64 @@ def create_app(
     def stream():
         """SSE 事件流。"""
 
+        # 其他进程（CLI / 另一个 Web）写库不会发 SSE，
+        # 因此除了本进程事件，还要定期对比数据库快照补推变化。
+        SYNC_SECONDS = 2.0
+        PING_SECONDS = 15.0
+
         async def gen():
             q = manager.subscribe()
-            try:
-                # 先推一次当前状态，让新连接拿到快照
-                for job in manager.list_jobs():
-                    payload = json.dumps(
-                        {"type": "job", "data": job_dict(job)},
-                        ensure_ascii=False,
-                    )
-                    yield f"data: {payload}\n\n"
+            seen: dict[str, str] = {}
 
+            def push_jobs(jobs: list[dict]) -> list[str]:
+                """把有变化的任务序列化成 SSE 帧。"""
+                frames = []
+                for d in jobs:
+                    sig = json.dumps(d, sort_keys=True, ensure_ascii=False)
+                    if seen.get(d["id"]) == sig:
+                        continue
+                    seen[d["id"]] = sig
+                    frames.append(
+                        "data: "
+                        + json.dumps(
+                            {"type": "job", "data": d},
+                            ensure_ascii=False,
+                        )
+                        + "\n\n"
+                    )
+                return frames
+
+            try:
+                # 新连接先拿一份完整快照
+                for frame in push_jobs(manager.list_job_dicts()):
+                    yield frame
+
+                idle = 0.0
                 while True:
                     try:
                         event = await asyncio.to_thread(
-                            q.get, True, 15.0
+                            q.get, True, SYNC_SECONDS
                         )
                     except queue.Empty:
-                        # 心跳，保持连接
-                        yield ": ping\n\n"
+                        # 没有本进程事件：从库里补推其他进程的变化
+                        frames = push_jobs(manager.list_job_dicts())
+                        if frames:
+                            idle = 0.0
+                            for frame in frames:
+                                yield frame
+                            continue
+                        idle += SYNC_SECONDS
+                        if idle >= PING_SECONDS:
+                            idle = 0.0
+                            yield ": ping\n\n"
                         continue
 
+                    # 本进程事件：更新快照指纹，避免随后重复推送
+                    if event.type == "job":
+                        seen[event.data["id"]] = json.dumps(
+                            event.data, sort_keys=True,
+                            ensure_ascii=False,
+                        )
                     payload = json.dumps(
                         {"type": event.type, "data": event.data},
                         ensure_ascii=False,

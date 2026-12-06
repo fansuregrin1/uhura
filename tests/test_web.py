@@ -551,6 +551,117 @@ class TestSchemaGuard:
             JobManager(db_path=p)
 
 
+class TestCrossProcessSync:
+    """其他进程（如 CLI）写入的进度，Web 读取时应能看到。"""
+
+    def test_external_job_visible(self, client, tmp_path, monkeypatch):
+        from uhura.core.task import (
+            EpisodeState, Job, JobStatus, job_dict,
+        )
+        from uhura.core.store import JobStore
+        import uhura.web.app as web_app
+
+        store = JobStore(web_app.JOB_DB_PATH)
+        job = Job(
+            id="123456789012345678",
+            directory=tmp_path,
+            out_dir=tmp_path / "out",
+            videos=[],
+            status=JobStatus.RUNNING,
+            episodes={"E01": EpisodeState(
+                name="E01", status=JobStatus.RUNNING,
+                stage="asr", percent=42,
+            )},
+        )
+        # 模拟 CLI：直接写库，不经过 Web 的 manager
+        store.save_job(job_dict(job))
+        store.save_segments(job.id, "E01", [
+            {"start": 1.0, "end": 2.0, "text": "hello"},
+        ])
+
+        res = client.get("/api/jobs")
+        assert res.status_code == 200
+        jobs = res.json()
+        assert len(jobs) == 1
+        assert jobs[0]["id"] == job.id
+        assert jobs[0]["status"] == "running"
+        assert jobs[0]["episodes"][0]["percent"] == 42
+        assert jobs[0]["episodes"][0]["segments"] == 1
+
+    def test_external_progress_updates(self, client, tmp_path):
+        from uhura.core.task import (
+            EpisodeState, Job, JobStatus, job_dict,
+        )
+        from uhura.core.store import JobStore
+        import uhura.web.app as web_app
+
+        store = JobStore(web_app.JOB_DB_PATH)
+        job = Job(
+            id="123456789012345679",
+            directory=tmp_path,
+            out_dir=tmp_path / "out",
+            videos=[],
+            status=JobStatus.RUNNING,
+            episodes={"E01": EpisodeState(name="E01")},
+        )
+        store.save_job(job_dict(job))
+
+        first = client.get(f"/api/jobs/{job.id}").json()
+        assert first["episodes"][0]["percent"] == 0
+
+        # 外部进程推进进度
+        job.episodes["E01"].status = JobStatus.DONE
+        job.episodes["E01"].percent = 100
+        store.save_job(job_dict(job))
+
+        second = client.get(f"/api/jobs/{job.id}").json()
+        assert second["episodes"][0]["percent"] == 100
+        assert second["episodes"][0]["status"] == "done"
+
+
+class TestEpisodeKeyStable:
+    """重新提交同一任务时，单集 key 应保持不变，字幕不丢。"""
+
+    def test_resubmit_keeps_episode_id(self, tmp_path):
+        from uhura.core.task import (
+            EpisodeState, Job, JobStatus, job_dict,
+        )
+        from uhura.core.store import JobStore
+
+        store = JobStore(tmp_path / "t.db")
+        job = Job(
+            id="555000111222333444",
+            directory=tmp_path,
+            out_dir=tmp_path / "o",
+            videos=[],
+            status=JobStatus.RUNNING,
+            episodes={"E01": EpisodeState(name="E01")},
+        )
+        store.save_job(job_dict(job))
+        store.save_segments(job.id, "E01", [
+            {"start": 1.0, "end": 2.0, "text": "x"},
+        ])
+        first = store.snapshot_jobs()[0]["episodes"][0]["id"]
+
+        # 同名集、新建 EpisodeState（key 不同）
+        again = Job(
+            id=job.id,
+            directory=tmp_path,
+            out_dir=tmp_path / "o",
+            videos=[],
+            status=JobStatus.DONE,
+            episodes={"E01": EpisodeState(
+                name="E01", status=JobStatus.DONE, percent=100,
+            )},
+        )
+        store.save_job(job_dict(again))
+
+        ep = store.snapshot_jobs()[0]["episodes"][0]
+        assert ep["id"] == first          # key 不变
+        assert ep["percent"] == 100
+        assert store.load_segments(job.id, "E01")[0]["text"] == "x"
+
+
 class TestSegmentAPI:
     """字幕回放接口。"""
 

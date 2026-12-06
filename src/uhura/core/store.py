@@ -178,6 +178,20 @@ class JobStore:
             out.append(job)
         return out
 
+    def _stable_episode_id(self, job_id: str, ep: dict) -> str:
+        """取单集的业务 key。
+
+        同一任务下同名集已存在时沿用库里的 episode_id，避免重新
+        提交任务后单集换了 key、已保存的字幕与之失联。
+        """
+        row = self.db.execute(
+            "SELECT episode_id FROM episodes WHERE job_id = ? AND name = ?",
+            (to_key(job_id), ep["name"]),
+        ).fetchone()
+        if row is not None:
+            return str(row["episode_id"])
+        return ep["id"]
+
     def save_job(self, job: dict) -> None:
         """写入或更新任务及全部单集（单事务）。"""
         db = self.db
@@ -215,7 +229,7 @@ class JobStore:
                     (episode_id, job_id, name, status, stage,
                      percent, error)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(episode_id) DO UPDATE SET
+                ON CONFLICT(job_id, name) DO UPDATE SET
                     status=excluded.status,
                     stage=excluded.stage,
                     percent=excluded.percent,
@@ -223,7 +237,9 @@ class JobStore:
                 """,
                 [
                     (
-                        to_key(e["id"]),
+                        to_key(self._stable_episode_id(
+                            job["id"], e
+                        )),
                         to_key(job["id"]),
                         e["name"],
                         e["status"],

@@ -172,12 +172,46 @@ class JobManager:
                 pass
         return job
 
+    def _snapshot(self) -> list[dict]:
+        """任务列表快照：库里的为准，叠加本进程内正在跑的任务。
+
+        别的进程（CLI 或多个 Web）会直接写库，本进程内存里看不到
+        它们的进度；因此每次读取都回源数据库，保证界面能看到
+        所有进程的最新状态。
+        """
+        rows: dict[str, dict] = {}
+        if self._store is not None:
+            try:
+                for d in self._store.snapshot_jobs():
+                    rows[d["id"]] = d
+            except Exception:  # noqa: BLE001  读库失败时退回内存
+                pass
+        # 本进程内刚提交、可能还没落到库里的任务
+        for job in self._jobs.values():
+            rows.setdefault(job.id, job_dict(job))
+        return sorted(
+            rows.values(),
+            key=lambda d: d.get("created_at", 0),
+            reverse=True,
+        )
+
+    def get_dict(self, job_id: str) -> dict | None:
+        """按 id 取任务的序列化结果（回源数据库）。"""
+        for d in self._snapshot():
+            if d["id"] == job_id:
+                return d
+        return None
+
     def get(self, job_id: str) -> Job | None:
-        """按 id 取任务。"""
+        """按 id 取内存中的任务（仅本进程提交的任务）。"""
         return self._jobs.get(job_id)
 
+    def list_job_dicts(self) -> list[dict]:
+        """全部任务（数据库 + 内存），新的在前。"""
+        return self._snapshot()
+
     def list_jobs(self) -> list[Job]:
-        """全部任务，新的在前。"""
+        """内存中的任务，新的在前（仅本进程）。"""
         return sorted(
             self._jobs.values(), key=lambda j: j.created_at, reverse=True
         )
