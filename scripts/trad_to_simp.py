@@ -6,13 +6,28 @@
     1. 读入繁体双语 SRT（繁中 + 英文）
     2. 中文行用 OpenCC 繁转简（字形转换）
     3. 用术语表把繁体译名替换为大陆译名（如 史巴克→斯波克）
-    4. 输出 简体双语 SRT 并渲染 ASS
+    4. 按 --format 输出 简体双语 SRT 和/或 ASS
 
-Usage:
-    uv run python scripts/trad_to_simp.py <输入目录> <输出目录>
+用法：
+    uv run python scripts/trad_to_simp.py <输入> [-o 输出] [-f srt|ass|both]
+
+    <输入> 可以是目录（处理其中全部 *繁體雙語.zh-Hant.srt）或单个文件。
+    不给 -o 时输出到输入位置（文件名中的 繁體雙語.zh-Hant 换成
+    简体双语.zh-Hans）。
+
+示例：
+    # 转成 SRT（默认）
+    uv run python scripts/trad_to_simp.py ~/Downloads/subs -o out
+
+    # 同时生成 SRT 和 ASS
+    uv run python scripts/trad_to_simp.py ~/Downloads/subs -o out -f both
+
+    # 只生成 ASS
+    uv run python scripts/trad_to_simp.py ~/Downloads/subs -o out -f ass
 """
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from pathlib import Path
@@ -45,6 +60,8 @@ TERM_MAP: dict[str, str] = {
 # 只做有意义的替换（源 != 目标）
 REPLACE = {k: v for k, v in TERM_MAP.items() if k != v}
 
+FORMATS = ("srt", "ass", "both")
+
 
 def convert_line(zh: str, cc: opencc.OpenCC) -> str:
     """繁体中文 → 简体 + 大陆术语。"""
@@ -72,8 +89,8 @@ def split_bilingual(text: str) -> tuple[str, str]:
     return "\n".join(zh), "\n".join(en)
 
 
-def convert_file(src: Path, dst: Path, cc: opencc.OpenCC) -> int:
-    """转换一集：繁体双语 → 简体双语（SRT + ASS）。返回条数。"""
+def convert_cues(src: Path, cc: opencc.OpenCC) -> list[Cue]:
+    """读入繁体双语 SRT，返回转换后的 Cue 列表。"""
     cues = parse_file(src)
     out: list[Cue] = []
     for cue in cues:
@@ -81,43 +98,92 @@ def convert_file(src: Path, dst: Path, cc: opencc.OpenCC) -> int:
         zh, en = split_bilingual(text)
         s_zh = convert_line(zh, cc) if zh else ""
         lines = [x for x in (s_zh, en) if x]
-        out.append(Cue(
-            start=cue.start,
-            end=cue.end,
-            lines=lines,
-        ))
-    write_file(out, dst)
-
-    # 同时渲染 ASS
-    video_stem = dst.name.replace(".简体双语.zh-Hans.srt", "")
-    meta = {
-        "title": ass_title(Path(video_stem)),
-        "label": "[Bilingual en-zh]",
-        "generated_by": "t2s + glossary",
-        "author": "",
-        "ass_style": "bilingual_cn_en",
-    }
-    renderer.write("ass", out, dst.with_suffix(".ass"), meta)
-    return len(out)
+        out.append(Cue(start=cue.start, end=cue.end, lines=lines))
+    return out
 
 
-def main() -> None:
-    if len(sys.argv) < 3:
-        sys.exit("用法: trad_to_simp.py <输入目录> <输出目录>")
-    src_dir = Path(sys.argv[1])
-    dst_dir = Path(sys.argv[2])
-    dst_dir.mkdir(parents=True, exist_ok=True)
+def convert_file(
+    src: Path, dst: Path, cc: opencc.OpenCC, fmt: str = "srt"
+) -> int:
+    """转换一集：繁体双语 → 简体双语。
+
+    Args:
+        src: 繁体双语 SRT。
+        dst: 输出 SRT 路径（ass 会写到同名 .ass）。
+        cc: OpenCC 实例。
+        fmt: srt / ass / both。
+
+    Returns:
+        字幕条数。
+    """
+    cues = convert_cues(src, cc)
+
+    if fmt in ("srt", "both"):
+        write_file(cues, dst)
+
+    if fmt in ("ass", "both"):
+        video_stem = dst.name.replace(".简体双语.zh-Hans.srt", "")
+        meta = {
+            "title": ass_title(Path(video_stem)),
+            "label": "[Bilingual en-zh]",
+            "generated_by": "t2s + glossary",
+            "author": "",
+            "ass_style": "bilingual_cn_en",
+        }
+        renderer.write("ass", cues, dst.with_suffix(".ass"), meta)
+
+    return len(cues)
+
+
+def _target(src: Path, src_dir: Path, out_dir: Path | None) -> Path:
+    """计算输出 SRT 路径。"""
+    name = src.name.replace("繁體雙語.zh-Hant", "简体双语.zh-Hans")
+    return (out_dir or src_dir) / name
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(
+        prog="trad_to_simp",
+        description="繁体双语字幕 → 简体双语字幕（大陆术语）",
+    )
+    ap.add_argument("source", help="繁体双语 SRT 文件或目录")
+    ap.add_argument(
+        "-o", "--out", help="输出目录（默认与输入同目录）"
+    )
+    ap.add_argument(
+        "-f", "--format", choices=FORMATS, default="srt",
+        help="输出格式：srt（默认）/ ass / both（srt+ass）",
+    )
+    args = ap.parse_args(argv)
+
+    source = Path(args.source).expanduser()
+    if not source.exists():
+        sys.exit(f"路径不存在: {source}")
+    out_dir = Path(args.out).expanduser() if args.out else None
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+    if source.is_file():
+        files = [source]
+        src_dir = source.parent
+    else:
+        src_dir = source
+        files = sorted(
+            f for f in source.glob("*.srt")
+            if "繁體雙語" in f.name
+        )
+
+    if not files:
+        sys.exit("没有找到繁体双语字幕（*繁體雙語.zh-Hant.srt）")
+
     cc = opencc.OpenCC("t2s")
-
     n = 0
-    for f in sorted(src_dir.glob("*.srt")):
-        if "繁體雙語" not in f.name:
-            continue
-        dst = dst_dir / f.name.replace("繁體雙語.zh-Hant", "简体双语.zh-Hans")
-        count = convert_file(f, dst, cc)
-        print(f"{f.name} → {dst.name} ({count} 条)")
+    for f in files:
+        dst = _target(f, src_dir, out_dir)
+        count = convert_file(f, dst, cc, args.format)
+        print(f"{f.name} → {dst.name} ({count} 条)", flush=True)
         n += 1
-    print(f"完成 {n} 集")
+    print(f"完成 {n} 集（格式: {args.format}）")
 
 
 if __name__ == "__main__":
