@@ -102,8 +102,23 @@ def convert_cues(src: Path, cc: opencc.OpenCC) -> list[Cue]:
     return out
 
 
+def _normalize_formats(formats: list[str] | None) -> set[str]:
+    """把命令行给的一组格式归一化成 {"srt", "ass"} 的子集。
+
+    默认（None）只出 srt；both 等价于 srt + ass。
+    """
+    raw = formats or ["srt"]
+    out = set()
+    for f in raw:
+        if f == "both":
+            out.update(("srt", "ass"))
+        else:
+            out.add(f)
+    return out
+
+
 def convert_file(
-    src: Path, dst: Path, cc: opencc.OpenCC, fmt: str = "srt"
+    src: Path, dst: Path, cc: opencc.OpenCC, formats=None
 ) -> int:
     """转换一集：繁体双语 → 简体双语。
 
@@ -111,17 +126,20 @@ def convert_file(
         src: 繁体双语 SRT。
         dst: 输出 SRT 路径（ass 会写到同名 .ass）。
         cc: OpenCC 实例。
-        fmt: srt / ass / both。
+        formats: 格式集合或列表（srt / ass / both），默认 {"srt"}。
 
     Returns:
         字幕条数。
     """
+    if isinstance(formats, str):
+        formats = [formats]
+    chosen = _normalize_formats(formats)
     cues = convert_cues(src, cc)
 
-    if fmt in ("srt", "both"):
+    if "srt" in chosen:
         write_file(cues, dst)
 
-    if fmt in ("ass", "both"):
+    if "ass" in chosen:
         video_stem = dst.name.replace(".简体双语.zh-Hans.srt", "")
         meta = {
             "title": ass_title(Path(video_stem)),
@@ -151,8 +169,14 @@ def main(argv: list[str] | None = None) -> None:
         "-o", "--out", help="输出目录（默认与输入同目录）"
     )
     ap.add_argument(
-        "-f", "--format", choices=FORMATS, default="srt",
-        help="输出格式：srt（默认）/ ass / both（srt+ass）",
+        "-f", "--format",
+        action="append",
+        choices=("srt", "ass", "both"),
+        default=None,
+        help=(
+            "输出格式，可重复指定：-f srt -f ass；"
+            "默认 srt，both = srt+ass"
+        ),
     )
     args = ap.parse_args(argv)
 
@@ -183,7 +207,8 @@ def main(argv: list[str] | None = None) -> None:
         count = convert_file(f, dst, cc, args.format)
         print(f"{f.name} → {dst.name} ({count} 条)", flush=True)
         n += 1
-    print(f"完成 {n} 集（格式: {args.format}）")
+    chosen = _normalize_formats(args.format)
+    print(f"完成 {n} 集（格式: {'+'.join(sorted(chosen))}）")
 
 
 if __name__ == "__main__":

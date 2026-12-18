@@ -94,6 +94,19 @@ class TestFormats:
         assert (tmp_path / "a.简体双语.zh-Hans.srt").exists()
         assert (tmp_path / "a.简体双语.zh-Hans.ass").exists()
 
+    def test_multi_flags(self, tmp_path):
+        """-f 可重复指定，顺序无关。"""
+        src = self._make(tmp_path)
+        main([str(src), "-f", "ass", "-f", "srt"])
+        assert (tmp_path / "a.简体双语.zh-Hans.srt").exists()
+        assert (tmp_path / "a.简体双语.zh-Hans.ass").exists()
+
+    def test_multi_flags_srt_ass(self, tmp_path):
+        src = self._make(tmp_path)
+        main([str(src), "-f", "srt", "-f", "ass"])
+        assert (tmp_path / "a.简体双语.zh-Hans.srt").exists()
+        assert (tmp_path / "a.简体双语.zh-Hans.ass").exists()
+
     def test_default_is_srt(self, tmp_path):
         src = self._make(tmp_path)
         main([str(src)])
