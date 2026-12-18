@@ -9,7 +9,7 @@
     4. 按 --format 输出 简体双语 SRT 和/或 ASS
 
 用法：
-    uv run python scripts/trad_to_simp.py <输入> [-o 输出] [-f srt|ass|both]
+    uv run python scripts/trad_to_simp.py <输入> [-o 输出] [-f srt] [-f ass]
 
     <输入> 可以是目录（处理其中全部 *繁體雙語.zh-Hant.srt）或单个文件。
     不给 -o 时输出到输入位置（文件名中的 繁體雙語.zh-Hant 换成
@@ -20,7 +20,7 @@
     uv run python scripts/trad_to_simp.py ~/Downloads/subs -o out
 
     # 同时生成 SRT 和 ASS
-    uv run python scripts/trad_to_simp.py ~/Downloads/subs -o out -f both
+    uv run python scripts/trad_to_simp.py ~/Downloads/subs -o out -f srt -f ass
 
     # 只生成 ASS
     uv run python scripts/trad_to_simp.py ~/Downloads/subs -o out -f ass
@@ -59,8 +59,6 @@ TERM_MAP: dict[str, str] = {
 
 # 只做有意义的替换（源 != 目标）
 REPLACE = {k: v for k, v in TERM_MAP.items() if k != v}
-
-FORMATS = ("srt", "ass", "both")
 
 
 def convert_line(zh: str, cc: opencc.OpenCC) -> str:
@@ -105,16 +103,9 @@ def convert_cues(src: Path, cc: opencc.OpenCC) -> list[Cue]:
 def _normalize_formats(formats: list[str] | None) -> set[str]:
     """把命令行给的一组格式归一化成 {"srt", "ass"} 的子集。
 
-    默认（None）只出 srt；both 等价于 srt + ass。
+    默认（None）只出 srt。
     """
-    raw = formats or ["srt"]
-    out = set()
-    for f in raw:
-        if f == "both":
-            out.update(("srt", "ass"))
-        else:
-            out.add(f)
-    return out
+    return set(formats or ["srt"])
 
 
 def convert_file(
@@ -126,7 +117,7 @@ def convert_file(
         src: 繁体双语 SRT。
         dst: 输出 SRT 路径（ass 会写到同名 .ass）。
         cc: OpenCC 实例。
-        formats: 格式集合或列表（srt / ass / both），默认 {"srt"}。
+        formats: 格式集合或列表（srt / ass），默认 {"srt"}。
 
     Returns:
         字幕条数。
@@ -171,12 +162,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument(
         "-f", "--format",
         action="append",
-        choices=("srt", "ass", "both"),
+        choices=("srt", "ass"),
         default=None,
-        help=(
-            "输出格式，可重复指定：-f srt -f ass；"
-            "默认 srt，both = srt+ass"
-        ),
+        help="输出格式，可重复指定：-f srt -f ass；默认 srt",
     )
     args = ap.parse_args(argv)
 

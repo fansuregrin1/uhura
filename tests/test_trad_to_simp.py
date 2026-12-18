@@ -88,12 +88,6 @@ class TestFormats:
         assert (tmp_path / "a.简体双语.zh-Hans.ass").exists()
         assert not (tmp_path / "a.简体双语.zh-Hans.srt").exists()
 
-    def test_both(self, tmp_path):
-        src = self._make(tmp_path)
-        main([str(src), "-f", "both"])
-        assert (tmp_path / "a.简体双语.zh-Hans.srt").exists()
-        assert (tmp_path / "a.简体双语.zh-Hans.ass").exists()
-
     def test_multi_flags(self, tmp_path):
         """-f 可重复指定，顺序无关。"""
         src = self._make(tmp_path)
