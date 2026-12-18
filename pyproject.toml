@@ -32,6 +32,8 @@ dev = [
     # 本地至少要能跑 Web 测试
     "fastapi>=0.165.1",
     "uvicorn[standard]>=0.55.0",
+    # 繁简转换脚本（scripts/trad_to_simp.py）
+    "opencc-python-reimplemented>=0.1.7",
 ]
 
 [tool.pytest.ini_options]
